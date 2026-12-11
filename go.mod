@@ -2,7 +2,7 @@ module github.com/ryanlewis/figgo
 
 go 1.24
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require github.com/spf13/pflag v1.1.0
 

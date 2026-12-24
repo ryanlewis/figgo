@@ -4,18 +4,21 @@ import (
 	"errors"
 
 	"github.com/ryanlewis/figgo/internal/debug"
+	"github.com/ryanlewis/figgo/internal/parser"
 )
 
 // Error definitions for the renderer package
 var (
 	// ErrNilFont is returned when a nil font is provided to Render
 	ErrNilFont = errors.New("font cannot be nil")
-	// ErrUnsupportedRune is returned when a character is not found in the font
+	// ErrUnsupportedRune is returned when a character is not found in the font.
+	// figgo exports it under the same name.
 	ErrUnsupportedRune = errors.New("unsupported rune")
 	// ErrInvalidGlyphHeight is returned when a glyph has incorrect height
 	ErrInvalidGlyphHeight = errors.New("invalid glyph height")
-	// ErrLineTooLarge is returned when one line of output would pass maxLineRunes
-	ErrLineTooLarge = errors.New("line too large to draw")
+	// ErrLineTooLarge is returned when one line of output would pass maxLineRunes.
+	// Only the font can cause that, so it also matches parser.ErrBadFormat.
+	ErrLineTooLarge = parser.BadFormat(errors.New("line too large to draw"))
 )
 
 // Smushing mode constants

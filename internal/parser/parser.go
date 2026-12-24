@@ -79,6 +79,7 @@ type Font struct {
 
 // Parse reads a FIGfont from the provided reader and returns a parsed Font.
 // Non-UTF-8 fonts (e.g., CP437) are automatically detected and transcoded.
+// An error matches ErrBadFormat unless it comes from the reader.
 func Parse(r io.Reader) (*Font, error) {
 	// Read all data to detect encoding
 	data, err := io.ReadAll(r)
@@ -101,12 +102,12 @@ func Parse(r io.Reader) (*Font, error) {
 	// Parse header and comments first
 	font, err := parseHeaderWithScanner(scanner)
 	if err != nil {
-		return nil, err
+		return nil, BadFormat(err)
 	}
 
 	// Parse character glyphs
 	if err := parseGlyphs(scanner, font); err != nil {
-		return nil, err
+		return nil, BadFormat(err)
 	}
 
 	return font, nil

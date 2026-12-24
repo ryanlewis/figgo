@@ -101,10 +101,12 @@ func ParseFont(r io.Reader) (*Font, error) {
 		if readErr != nil {
 			return nil, fmt.Errorf("failed to read ZIP data: %w", readErr)
 		}
-		if len(data) > maxZipSize {
-			return nil, fmt.Errorf("ZIP archive exceeds maximum size of %d bytes", maxZipSize)
+		font, zipErr := parseCompressedFont(data)
+		if zipErr != nil {
+			// The whole archive is in memory, so only its content can be at fault.
+			return nil, parser.BadFormat(zipErr)
 		}
-		return parseCompressedFont(data)
+		return font, nil
 	}
 
 	// Handle as regular FLF file - can stream directly
@@ -398,7 +400,7 @@ func convertParserFont(pf *parser.Font) (*Font, error) {
 	if err != nil {
 		// Return the normalization error - this indicates a malformed font file
 		// with invalid OldLayout/FullLayout values that the parser didn't catch
-		return nil, fmt.Errorf("failed to normalize layout from font header: %w", err)
+		return nil, parser.BadFormat(fmt.Errorf("failed to normalize layout from font header: %w", err))
 	}
 
 	// Convert normalized layout to Layout bitmask
@@ -434,10 +436,13 @@ func convertParserFont(pf *parser.Font) (*Font, error) {
 // - Replaces unknown runes with '?' (unless WithUnknownRune is used)
 // - Preserves trailing whitespace (unless WithTrimWhitespace is used)
 //
-// Error Conditions:
+// Error Conditions, to be matched with errors.Is:
 // - ErrUnknownFont: if font is nil
-// - ErrUnsupportedRune: if text contains runes not in the font
-// - Layout conflicts: if conflicting layout options are specified
+// - ErrUnsupportedRune: if text contains runes not in the font and there is no
+// usable replacement (see WithUnknownRune)
+// - ErrLayoutConflict: if conflicting layout options are specified
+// - ErrBadFontFormat: if the font needs too much space for one line
+// - Any error from w, as it is
 //
 // Example:
 //
@@ -544,6 +549,8 @@ func RenderTo(w io.Writer, text string, f *Font, opts ...Option) error {
 // - Pre-sizes the internal string builder based on estimated output size
 // - For large text or tall fonts, consider using RenderTo to avoid large allocations
 // - Uses the same rendering engine as RenderTo (delegates to RenderTo internally)
+//
+// It returns the same errors as RenderTo, apart from those of the writer.
 //
 // Example:
 //

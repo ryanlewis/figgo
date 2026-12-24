@@ -475,6 +475,14 @@ func TestCLIFontLookup(t *testing.T) {
 		{"exact name first", []string{"fonts/mini.flf", "mini.flf", "mini"}, "mini", "2\n"},
 		{"added extension before fonts/", []string{"fonts/mini.flf", "mini.flf"}, "mini", "1\n"},
 		{"path with extension ignores fonts/", []string{"fonts/mini.flf", "mini.flf"}, "mini.flf", "1\n"},
+
+		{"exact name before bundled", []string{"standard"}, "", "0\n"},
+		{"added extension before bundled", []string{"standard.flf"}, "", "0\n"},
+		{"fonts/ before bundled", []string{"fonts/standard.flf"}, "", "0\n"},
+
+		{"directory with the exact name", []string{"mini/x", "fonts/mini.flf"}, "mini", "1\n"},
+		{"directory with the added extension", []string{"mini.flf/x", "fonts/mini.flf"}, "mini", "1\n"},
+		{"directory at a path", []string{"sub/mini/x", "sub/mini.flf"}, "sub/mini", "1\n"},
 	}
 
 	for _, tt := range tests {
@@ -501,6 +509,83 @@ func TestCLIFontErrors(t *testing.T) {
 	wantFailure(t, runCLI(t, dir, nil, "-f", "no-such-font", "ab"), 1, "no-such-font")
 	wantFailure(t, runCLI(t, dir, nil, "-f", "no-such-font.flf", "ab"), 1, "no-such-font.flf")
 	wantFailure(t, runCLI(t, dir, nil, "-f", "broken", "ab"), 1, "Error parsing font")
+}
+
+// bundledNames returns the names of the fonts in the repository's fonts/.
+func bundledNames(t *testing.T) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(projectRoot(), "fonts", "*.flf"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no fonts found in the repository: %v", err)
+	}
+	names := make([]string, len(paths))
+	for i, path := range paths {
+		names[i] = strings.TrimSuffix(filepath.Base(path), ".flf")
+	}
+	return names
+}
+
+// TestBundledFontCopies checks that cmd/figgo/fonts, which is compiled into
+// the command, holds the same files as fonts/. go:embed cannot reach fonts/.
+func TestBundledFontCopies(t *testing.T) {
+	copies := filepath.Join(projectRoot(), "cmd", "figgo", "fonts")
+	names := bundledNames(t)
+	for _, name := range names {
+		want, err := os.ReadFile(filepath.Join(projectRoot(), "fonts", name+".flf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(copies, name+".flf"))
+		if err != nil {
+			t.Errorf("fonts/%s.flf has no copy: %v", name, err)
+		} else if !bytes.Equal(got, want) {
+			t.Errorf("cmd/figgo/fonts/%s.flf differs from fonts/%s.flf", name, name)
+		}
+	}
+	if entries, err := os.ReadDir(copies); err != nil || len(entries) != len(names) {
+		t.Errorf("cmd/figgo/fonts has %d files, want %d (error: %v)", len(entries), len(names), err)
+	}
+}
+
+// TestCLIBundledFontsAnywhere checks that the bundled fonts work without a
+// fonts/ directory, and past directories that share their names.
+func TestCLIBundledFontsAnywhere(t *testing.T) {
+	t.Parallel()
+
+	args := [][]string{{"Hello"}}
+	for _, name := range bundledNames(t) {
+		args = append(args, []string{"-f", name, "Hello"})
+	}
+	dirs := fontDir(t, map[string]string{"slant/x": "", "slant.flf/x": "", "fonts/slant.flf/x": ""})
+	for _, a := range args {
+		want := runCLI(t, projectRoot(), nil, a...)
+		wantOutput(t, runCLI(t, t.TempDir(), nil, a...), want.stdout)
+		wantOutput(t, runCLI(t, dirs, nil, a...), want.stdout)
+	}
+}
+
+func TestCLIFontNotFound(t *testing.T) {
+	t.Parallel()
+
+	got := runCLI(t, fontDir(t, map[string]string{"dir/x": ""}), nil, "-f", "dir", "ab")
+	wantFailure(t, got, 1, `font "dir" not found`)
+	for _, name := range bundledNames(t) {
+		if !strings.Contains(got.stderr, name) {
+			t.Errorf("stderr does not list the bundled font %s:\n%s", name, got.stderr)
+		}
+	}
+	if strings.Count(got.stderr, "\n") != 1 {
+		t.Errorf("want one line on stderr, got:\n%s", got.stderr)
+	}
+
+	// A path, or a name ending in .flf, means that file and no other.
+	for _, path := range []string{"./standard", "sub/standard", "fonts/standard", "standard.flf"} {
+		got := runCLI(t, t.TempDir(), nil, "-f", path, "ab")
+		wantFailure(t, got, 1, path)
+		if strings.Contains(got.stderr, "bundled") {
+			t.Errorf("-f %s was looked up as a name:\n%s", path, got.stderr)
+		}
+	}
 }
 
 // checkJSONTrace checks that trace is JSON Lines holding one whole session.

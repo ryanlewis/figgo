@@ -112,6 +112,7 @@ func TestLineBudget(t *testing.T) {
 
 		{name: "most RTL padding", glyph: rows("y", maxLineRunes/1024, "y"), count: 1, width: &padded, dir: 1, fits: true},
 		{name: "too much RTL padding", glyph: rows("y", maxLineRunes/1024+1, "y"), count: 1, width: &padded, dir: 1},
+		{name: "too much RTL padding on short rows", glyph: rows(ys(1000), maxLineRunes/1024+1, "y"), count: 1, width: &padded, dir: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

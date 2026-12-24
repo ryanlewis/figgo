@@ -39,3 +39,41 @@ func TestRTLKeepsTrailingBlanks(t *testing.T) {
 		})
 	}
 }
+
+func TestRTLUnevenRows(t *testing.T) {
+	short := map[rune][]string{'a': {"aaa", "a"}, 'b': {"bbb", "b"}, 'c': {"ccc", "c"}}
+	long := map[rune][]string{'a': {"a", "aaa"}, 'b': {"b", "bbb"}, 'c': {"c", "ccc"}}
+	blank := map[rune][]string{'a': {"  a", "  "}, 'b': {"bb", "bbx"}, 'c': {"", ""}}
+	mixed := map[rune][]string{'a': {"aa ", "a"}, 'b': {"bbb", " b"}, 'c': {"ccc", ""}}
+
+	tests := []struct {
+		name   string
+		glyphs map[rune][]string
+		layout Layout
+		want   string
+	}{
+		{"short row, full width", short, FitFullWidth, "  cccbbbaaa\n        cba"},
+		{"short row, kerning", short, FitKerning, "  cccbbbaaa\n        cba"},
+		{"short row, smushing", short, FitSmushing, "    cccbbaa\n          c"},
+		{"long row, full width", long, FitFullWidth, "        cba\n  cccbbbaaa"},
+		{"long row over a blank one", blank, FitKerning, "       bb a\n       bbx "},
+		{"mixed rows, full width", mixed, FitFullWidth, "  cccbbbaa \n         ba"},
+		{"mixed rows, kerning", mixed, FitKerning, "  cccbbbaa \n         ba"},
+		{"mixed rows, smushing", mixed, FitSmushing, "    cccbba \n          b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			font, err := ParseFontBytes(writeFont("flf2a$ 2 1 10 0 0 0 0", 2, tt.glyphs))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Render("abc", font, WithLayout(tt.layout), WithPrintDirection(1), WithWidth(12))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

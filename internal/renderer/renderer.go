@@ -3,6 +3,7 @@ package renderer
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -493,7 +494,6 @@ func oldLayoutToSmushMode(oldLayout int) int {
 // - rowLengths: Actual content length per row (for trimming)
 //
 // The function uses pooled buffers for rune conversion to minimize allocations.
-// RTL processing requires a temporary buffer to reverse the merge order.
 func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 	if len(glyph) != state.charHeight {
 		return false
@@ -527,23 +527,12 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 	runeBuffer := acquireRuneSlice()
 	defer releaseRuneSlice(runeBuffer)
 
-	// Get temp buffer from pool for RTL processing
-	var tempLine []rune
-	if state.right2left != 0 {
-		longest := 0
-		for _, n := range state.rowLengths {
-			longest = max(longest, n)
-		}
-		tempLine = acquireTempLine(state.currentCharWidth + longest)
-		defer releaseTempLine(tempLine)
-	}
-
 	for row := 0; row < state.charHeight; row++ {
 		runeBuffer = runeBufferFromString(runeBuffer, glyph[row])
 		rowRunes := runeBuffer
 
 		if state.right2left != 0 {
-			state.addCharRowRTL(row, rowRunes, tempLine, smushAmt)
+			state.addCharRowRTL(row, rowRunes, smushAmt)
 		} else {
 			state.addCharRowLTR(row, rowRunes, smushAmt)
 		}
@@ -556,60 +545,36 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 	return true
 }
 
-// addCharRowRTL processes a single row for right-to-left character addition.
-func (state *renderState) addCharRowRTL(row int, rowRunes, tempLine []rune, smushAmt int) {
-	end := state.rowLengths[row]
-	copy(tempLine, rowRunes)
-	// Clear any positions beyond the row content (rows may be shorter than
-	// currentCharWidth since we no longer pad glyph rows to uniform width)
-	for i := len(rowRunes); i < state.currentCharWidth; i++ {
-		tempLine[i] = 0
-	}
+// addCharRowRTL processes a single row for right-to-left character addition:
+// the glyph goes in front of what the row holds. It overwrites rowRunes.
+func (state *renderState) addCharRowRTL(row int, rowRunes []rune, smushAmt int) {
+	line := state.outputLine[row]
 
-	// Apply smushing at overlap positions
+	// The overlap is placed by the width of the glyph's first row. A shorter
+	// row ends before some or all of it, and as in figlet the line characters
+	// there are lost.
 	for k := 0; k < smushAmt; k++ {
 		column := state.currentCharWidth - smushAmt + k
-		var existing rune
-		if k < end {
-			existing = state.outputLine[row][k]
-		}
-
-		if k < len(rowRunes) && column >= 0 && column < len(tempLine) {
-			left := tempLine[column]
-			smushResult := state.smush(left, existing)
-			if smushResult != 0 {
-				state.emitSmushDecision(row, column, left, existing, smushResult)
-				tempLine[column] = smushResult
-			} else {
-				tempLine[column] = 0 // Mark for truncation
-			}
-		}
-	}
-
-	// Build final output: find content end, then append remaining output
-	tempEnd := 0
-	for i := 0; i < state.currentCharWidth; i++ {
-		if tempLine[i] != 0 {
-			tempEnd = i + 1
-		} else {
+		if column >= len(rowRunes) {
 			break
 		}
+		left := rowRunes[column]
+		rowRunes[column] = state.smush(left, line[k])
+		state.emitSmushDecision(row, column, left, line[k], rowRunes[column])
 	}
 
-	appendStart := tempEnd
-	if smushAmt < end && tempEnd == state.currentCharWidth {
-		for i := smushAmt; i < end; i++ {
-			tempLine[tempEnd] = state.outputLine[row][i]
-			tempEnd++
-		}
-		state.emitRowAppend(row, appendStart, end-smushAmt, appendStart, tempEnd)
-	}
-
-	if !state.growRow(row, tempEnd) {
+	rest := state.rowLengths[row] - smushAmt
+	end := len(rowRunes) + rest
+	if !state.growRow(row, end) {
 		return
 	}
-	copy(state.outputLine[row], tempLine[:tempEnd])
-	state.rowLengths[row] = tempEnd
+	line = state.outputLine[row]
+	copy(line[len(rowRunes):], line[smushAmt:smushAmt+rest])
+	copy(line, rowRunes)
+	state.rowLengths[row] = end
+	if rest > 0 {
+		state.emitRowAppend(row, len(rowRunes), rest, len(rowRunes), end)
+	}
 }
 
 // addCharRowLTR processes a single row for left-to-right character addition.
@@ -829,19 +794,16 @@ func (state *renderState) flushLine() {
 		buf = make([]byte, 0, 256)
 	}
 
-	// Right-justify for RTL fonts (matches figlet behavior).
-	// Use outlineLenLimit (width-1) as the target width because figlet
-	// pads to outputwidth then trims trailing spaces, netting width-1.
-	padding := 0
+	// Right-justify for RTL fonts, each row by its own length (matches figlet
+	// behavior). Use outlineLenLimit (width-1) as the target width because
+	// figlet pads to outputwidth then trims trailing spaces, netting width-1.
+	paddedWidth := 0
 	if state.right2left != 0 && state.outputWidth > 0 {
-		padding = state.outlineLenLimit - state.outlineLen
-		if padding < 0 {
-			padding = 0
-		}
+		paddedWidth = state.outlineLenLimit
 		// The padding is not in the row buffers, but it is as much a part of
 		// the line as they are. Dividing keeps this from overflowing a 32-bit
 		// int; charHeight is not zero here.
-		if padding > maxLineRunes/state.charHeight {
+		if paddedWidth-slices.Min(state.rowLengths) > maxLineRunes/state.charHeight {
 			state.failLineTooLarge()
 			return
 		}
@@ -862,7 +824,7 @@ func (state *renderState) flushLine() {
 		}
 
 		// Add right-justification padding
-		for p := 0; p < padding; p++ {
+		for p := len(actualLine); p < paddedWidth; p++ {
 			state.outputBuffer = append(state.outputBuffer, ' ')
 		}
 

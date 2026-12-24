@@ -48,14 +48,6 @@ var renderStatePool = sync.Pool{
 	},
 }
 
-// tempLinePool manages temporary line buffers for RTL processing
-var tempLinePool = sync.Pool{
-	New: func() interface{} {
-		buf := make([]rune, defaultOutlineLimit)
-		return &buf
-	},
-}
-
 // runeSlicePool manages rune slices for string conversions
 var runeSlicePool = sync.Pool{
 	New: func() interface{} {
@@ -224,38 +216,6 @@ func releaseRenderState(state *renderState) {
 
 	// Return to pool
 	renderStatePool.Put(state)
-}
-
-// acquireTempLine gets a zeroed temporary line buffer of at least n runes,
-// from the pool unless n is larger than the pooled size.
-func acquireTempLine(n int) []rune {
-	if n > defaultOutlineLimit {
-		return make([]rune, n)
-	}
-
-	bufPtrInterface := tempLinePool.Get()
-	bufPtr, ok := bufPtrInterface.(*[]rune)
-	if !ok {
-		// Fallback: allocate new buffer
-		buf := make([]rune, defaultOutlineLimit)
-		return buf
-	}
-	buf := *bufPtr
-
-	// Clear the buffer
-	for i := range buf {
-		buf[i] = 0
-	}
-
-	return buf
-}
-
-// releaseTempLine returns a temporary line buffer to the pool
-func releaseTempLine(buf []rune) {
-	if cap(buf) != defaultOutlineLimit {
-		return // Only pool the standard size
-	}
-	tempLinePool.Put(&buf)
 }
 
 // acquireRuneSlice gets a rune slice from the pool

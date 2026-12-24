@@ -305,7 +305,11 @@ func (state *renderState) smushAmountRTL(row int, runeBuffer []rune, _ int) ([]r
 
 	// Find leftmost non-space in output line
 	r.lineBoundary = 0
-	for r.lineBoundary < state.rowLengths[row] {
+	for {
+		if r.lineBoundary >= state.rowLengths[row] {
+			r.ch2 = 0 // The row is blank
+			break
+		}
 		r.ch2 = state.outputLine[row][r.lineBoundary]
 		if r.ch2 != ' ' {
 			break

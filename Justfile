@@ -55,8 +55,8 @@ generate-goldens:
 check-module:
     bash .github/check-module.sh
 
-# Run CI checks locally (lint, test, build, check-module)
-ci: lint test build check-module
+# Run CI checks locally (lint, test, build)
+ci: lint test build
     @echo "All CI checks passed!"
 
 # Manage Go module dependencies

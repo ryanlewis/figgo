@@ -40,3 +40,16 @@ func TestLongRowsEndAtWidth(t *testing.T) {
 		{"aa", 2, "a\nx\na\nx", "a\nx\na\nx"},
 	})
 }
+
+func TestEmptyFirstRowKeepsLinesApart(t *testing.T) {
+	checkUneven(t, map[rune][]string{'a': {"", "xxx"}, 'b': {"yyy", "yyy"}, ' ': {"  ", "  "}}, []unevenCase{
+		{"a\nb", 6, "\nxxx\nyyy\nyyy", "     \n  xxx\n  yyy\n  yyy"},
+		{"b\na\nb", 6, "yyy\nyyy\n\nxxx\nyyy\nyyy", "  yyy\n  yyy\n     \n  xxx\n  yyy\n  yyy"},
+		{"a\n", 6, "\nxxx", "     \n  xxx"},
+		// Wrapping at a space also ends a line.
+		{"aa bbb", 6, "\nxxxxx\nyyy\nyyy\nyyy\nyyy\nyyy\nyyy", "     \nxxxxx\n  yyy\n  yyy\n  yyy\n  yyy\n  yyy\n  yyy"},
+		// figlet prints nothing for a last line whose first row is empty.
+		{"a", 6, "", ""},
+		{"b\na", 6, "yyy\nyyy", "  yyy\n  yyy"},
+	})
+}

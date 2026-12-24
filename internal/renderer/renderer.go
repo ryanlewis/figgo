@@ -120,7 +120,8 @@ func (state *renderState) processText(text string, font *parser.Font, opts *Opti
 		}
 	}
 
-	// Flush any remaining line
+	// Flush any remaining line. As in figlet, one whose first row is empty is
+	// not shown here, only when a newline or a wrap ends it.
 	if state.outlineLen > 0 {
 		state.emitSplit("end", 0, state.inputCount)
 		state.flushLine()
@@ -130,7 +131,7 @@ func (state *renderState) processText(text string, font *parser.Font, opts *Opti
 
 // handleNewline processes a newline character in the input.
 func (state *renderState) handleNewline(charIdx int) {
-	if state.outlineLen > 0 {
+	if !state.lineEmpty() {
 		state.emitSplit("newline", 0, charIdx)
 		state.flushLine()
 	}
@@ -767,10 +768,21 @@ func (state *renderState) outputToString() string {
 	return sb.String()
 }
 
+// lineEmpty reports whether no row of the current line holds anything. The
+// first row can be empty, and outlineLen 0, while others are not.
+func (state *renderState) lineEmpty() bool {
+	for _, n := range state.rowLengths {
+		if n > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // flushLine writes the current output line to the buffer and resets for the next line.
 // This is called when a line is complete and needs to be output.
 func (state *renderState) flushLine() {
-	if state.charHeight == 0 || state.outlineLen == 0 {
+	if state.lineEmpty() {
 		return
 	}
 

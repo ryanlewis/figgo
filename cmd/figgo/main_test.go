@@ -427,8 +427,8 @@ func TestCLIRender(t *testing.T) {
 		{"default width", []string{alphabet + alphabet}, wrapped80},
 		{"-w 0", []string{"-w", "0", alphabet + alphabet}, wrapped80},
 		{"-w 12", []string{"-w", "12", "ab cd ef"}, "|a|b| \n|c|d| \n|e|f| \n"},
-		{"--width", []string{"--width", "120", alphabet + "abc"}, // not in figlet
-			"|a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|t|u|v|w|x|y|z|a|b|c| \n"},
+		{"--width", []string{"--width", "120", alphabet + alphabet}, // figlet has only -w
+			"|a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|t|u|v|w|x|y|z|a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|t|u|v|w|x|y|z| \n"},
 
 		// Not in figlet from here on.
 		{"--trim-whitespace", []string{"--trim-whitespace", "-w", "12", "ab cd"}, "|a|b|\n|c|d|\n"},

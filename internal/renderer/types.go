@@ -14,6 +14,8 @@ var (
 	ErrUnsupportedRune = errors.New("unsupported rune")
 	// ErrInvalidGlyphHeight is returned when a glyph has incorrect height
 	ErrInvalidGlyphHeight = errors.New("invalid glyph height")
+	// ErrRowTooLong is returned when a row being drawn would pass maxRowRunes
+	ErrRowTooLong = errors.New("bad font format: glyph rows too uneven to draw")
 )
 
 // Smushing mode constants
@@ -83,4 +85,7 @@ type renderState struct {
 
 	// Debug session for tracing
 	debug *debug.Session
+
+	// err stops the render; set by growRow when a row passes maxRowRunes
+	err error
 }

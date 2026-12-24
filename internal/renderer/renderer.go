@@ -180,6 +180,9 @@ func (state *renderState) processChar(r rune, charIdx int, font *parser.Font, op
 			state.processingSpaceGlyph = false
 			retry = state.handleAddFailure(r, glyph, charIdx, font, opts)
 		}
+		if state.err != nil {
+			return state.err
+		}
 	}
 	return nil
 }
@@ -274,7 +277,9 @@ func (state *renderState) handleOversizedFirstChar(glyph []string, charIdx int) 
 	}
 	for row := 0; row < state.charHeight; row++ {
 		runeSlice := []rune(glyph[row])
-		state.growRow(row, min(len(runeSlice), state.outlineLenLimit))
+		if !state.growRow(row, min(len(runeSlice), state.outlineLenLimit)) {
+			return false
+		}
 		if state.right2left != 0 && state.outlineLenLimit > 1 {
 			start := len(runeSlice) - state.outlineLenLimit
 			if start < 0 {
@@ -597,7 +602,9 @@ func (state *renderState) addCharRowRTL(row int, rowRunes, tempLine []rune, smus
 		state.emitRowAppend(row, appendStart, end-smushAmt, appendStart, tempEnd)
 	}
 
-	state.growRow(row, tempEnd)
+	if !state.growRow(row, tempEnd) {
+		return
+	}
 	copy(state.outputLine[row], tempLine[:tempEnd])
 	state.rowLengths[row] = tempEnd
 }
@@ -622,7 +629,9 @@ func (state *renderState) addCharRowLTR(row int, rowRunes []rune, smushAmt int) 
 			if smushResult != 0 {
 				if column >= end {
 					end = column + 1
-					state.growRow(row, end)
+					if !state.growRow(row, end) {
+						return
+					}
 				}
 				state.outputLine[row][column] = smushResult
 				state.emitSmushDecision(row, column, existing, rowRunes[k], smushResult)
@@ -636,7 +645,9 @@ func (state *renderState) addCharRowLTR(row int, rowRunes []rune, smushAmt int) 
 		remaining := rowRunes[smushAmt:]
 		startPos := end
 		end += len(remaining)
-		state.growRow(row, end)
+		if !state.growRow(row, end) {
+			return
+		}
 		copy(state.outputLine[row][startPos:], remaining)
 		state.emitRowAppend(row, startPos, len(remaining), startPos, end)
 	}

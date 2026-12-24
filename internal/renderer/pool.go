@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"fmt"
 	"sync"
 	"unicode/utf8"
 )
@@ -9,6 +10,11 @@ import (
 const (
 	defaultOutlineLimit = 10000
 	defaultMaxHeight    = 20 // Most fonts are under 20 lines tall
+
+	// maxRowRunes is the longest row a render may build. Lines wrap on the
+	// width of row 0 alone, so nothing else stops the other rows of an uneven
+	// font from growing with the text.
+	maxRowRunes = 10 * defaultOutlineLimit
 
 	// maxReservedRunes bounds, over all rows together, what a render reserves
 	// ahead of drawing and what the pool keeps afterwards. Without it, both
@@ -138,11 +144,16 @@ func (state *renderState) reset(height int, hardblank rune, textLen int) {
 
 // growRow makes room for n runes in a row, keeping what the row holds. Rows
 // grow only when written to, so memory follows the output and not the height
-// or width the font declares.
-func (state *renderState) growRow(row, n int) {
+// or width the font declares. If n is over maxRowRunes it sets state.err and
+// returns false, and the caller must not write.
+func (state *renderState) growRow(row, n int) bool {
 	line := state.outputLine[row]
 	if n <= len(line) {
-		return
+		return true
+	}
+	if n > maxRowRunes {
+		state.err = fmt.Errorf("%w: row %d would be %d characters long, limit %d", ErrRowTooLong, row, n, maxRowRunes)
+		return false
 	}
 
 	whole := min(state.outlineLenLimit, maxReservedRunes/state.charHeight)
@@ -155,9 +166,10 @@ func (state *renderState) growRow(row, n int) {
 		// Too big to pool, so every render pays for it: allocate only once.
 		size = max(size, whole)
 	}
-	grown := make([]rune, max(n, size))
+	grown := make([]rune, min(max(n, size), maxRowRunes))
 	copy(grown, line)
 	state.outputLine[row] = grown
+	return true
 }
 
 // releaseRenderState returns a renderState to the pool.

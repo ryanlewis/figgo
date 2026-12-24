@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"errors"
 	"runtime"
 	"slices"
 	"strings"
@@ -70,6 +71,50 @@ func rowLens(s string) []int {
 		lens = append(lens, len(row))
 	}
 	return lens
+}
+
+// A row that no line break bounds must stop at the limit with an error, and the
+// pooled state must be clean for the next render.
+func TestRowLengthLimit(t *testing.T) {
+	const fits = 100 // glyphs of row to reach the limit
+	row := strings.Repeat("y", maxRowRunes/fits)
+
+	tests := []struct {
+		name     string
+		glyph    []string
+		fits     int
+		width    int
+		dir      int
+		wantRows []int
+	}{
+		// Row 0 never fills the line, so it never wraps.
+		{"LTR", []string{"x", row}, fits, 200, 0, []int{fits, maxRowRunes}},
+		{"LTR one glyph", []string{"x", strings.Repeat("y", maxRowRunes)}, 1, 200, 0, []int{1, maxRowRunes}},
+		// In RTL no row outgrows row 0, so only a width over the limit gets there.
+		{"RTL", []string{row}, fits, 2 * maxRowRunes, 1, []int{2*maxRowRunes - 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			font := &parser.Font{Height: len(tt.glyph), Hardblank: '$', Characters: map[rune][]string{'a': tt.glyph}}
+			opts := &Options{Width: &tt.width, PrintDirection: &tt.dir}
+
+			got, err := Render(strings.Repeat("a", tt.fits), font, opts)
+			if err != nil || !slices.Equal(rowLens(got), tt.wantRows) {
+				t.Fatalf("at the limit: rows of %v bytes, error %v; want %v", rowLens(got), err, tt.wantRows)
+			}
+
+			small := &parser.Font{Height: 2, Hardblank: '$', Characters: map[rune][]string{'b': {"b ", " b"}}}
+			for range 3 {
+				got, err = Render(strings.Repeat("a", tt.fits+1), font, opts)
+				if !errors.Is(err, ErrRowTooLong) || got != "" {
+					t.Fatalf("over the limit: %d bytes, error %v; want ErrRowTooLong", len(got), err)
+				}
+				if got, err := Render("bb", small, &Options{}); err != nil || got != "b b \n b b" {
+					t.Fatalf("after the error: got %q, error %v", got, err)
+				}
+			}
+		})
+	}
 }
 
 // Memory must follow what is drawn, not the height the font declares. Reserving

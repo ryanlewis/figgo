@@ -28,6 +28,8 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		trimWhitespace:       true,
 		processingSpaceGlyph: true,
 		debug:                &debug.Session{},
+		textLen:              9,
+		err:                  ErrRowTooLong,
 	}
 
 	state.reset(4, '$', 2)
@@ -46,6 +48,7 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		lastWordBreak:   -1,
 		textLen:         2,
 	}
+	//nolint:govet // deepequalerrors: err is only compared with nil
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after reset:\n got  %+v\n want %+v", got, want)
 	}

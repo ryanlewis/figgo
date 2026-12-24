@@ -220,8 +220,8 @@ func (state *renderState) smushAmount() int {
 
 	for row := 0; row < state.charHeight; row++ {
 		// Apply RTL cap before row calculation
-		if state.right2left != 0 && maxSmush > len(state.outputLine[row]) {
-			maxSmush = len(state.outputLine[row])
+		if state.right2left != 0 && maxSmush > defaultOutlineLimit {
+			maxSmush = defaultOutlineLimit
 		}
 
 		var rowResult smushRowResult

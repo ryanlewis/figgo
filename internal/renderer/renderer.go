@@ -124,7 +124,7 @@ func (state *renderState) processText(text string, font *parser.Font, opts *Opti
 		state.emitSplit("end", 0, state.inputCount)
 		state.flushLine()
 	}
-	return nil
+	return state.err
 }
 
 // handleNewline processes a newline character in the input.
@@ -179,6 +179,9 @@ func (state *renderState) processChar(r rune, charIdx int, font *parser.Font, op
 		} else {
 			state.processingSpaceGlyph = false
 			retry = state.handleAddFailure(r, glyph, charIdx, font, opts)
+		}
+		if state.err != nil {
+			return state.err
 		}
 	}
 	return nil
@@ -274,6 +277,9 @@ func (state *renderState) handleOversizedFirstChar(glyph []string, charIdx int) 
 	}
 	for row := 0; row < state.charHeight; row++ {
 		runeSlice := []rune(glyph[row])
+		if !state.growRow(row, min(len(runeSlice), state.outlineLenLimit)) {
+			return false
+		}
 		if state.right2left != 0 && state.outlineLenLimit > 1 {
 			start := len(runeSlice) - state.outlineLenLimit
 			if start < 0 {
@@ -524,7 +530,11 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 	// Get temp buffer from pool for RTL processing
 	var tempLine []rune
 	if state.right2left != 0 {
-		tempLine = acquireTempLine()
+		longest := 0
+		for _, n := range state.rowLengths {
+			longest = max(longest, n)
+		}
+		tempLine = acquireTempLine(state.currentCharWidth + longest)
 		defer releaseTempLine(tempLine)
 	}
 
@@ -536,6 +546,9 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 			state.addCharRowRTL(row, rowRunes, tempLine, smushAmt)
 		} else {
 			state.addCharRowLTR(row, rowRunes, smushAmt)
+		}
+		if state.err != nil {
+			break
 		}
 	}
 
@@ -592,7 +605,10 @@ func (state *renderState) addCharRowRTL(row int, rowRunes, tempLine []rune, smus
 		state.emitRowAppend(row, appendStart, end-smushAmt, appendStart, tempEnd)
 	}
 
-	copy(state.outputLine[row][:tempEnd], tempLine[:tempEnd])
+	if !state.growRow(row, tempEnd) {
+		return
+	}
+	copy(state.outputLine[row], tempLine[:tempEnd])
 	state.rowLengths[row] = tempEnd
 }
 
@@ -614,10 +630,13 @@ func (state *renderState) addCharRowLTR(row int, rowRunes []rune, smushAmt int) 
 		if k < len(rowRunes) {
 			smushResult := state.smush(existing, rowRunes[k])
 			if smushResult != 0 {
-				state.outputLine[row][column] = smushResult
 				if column >= end {
 					end = column + 1
+					if !state.growRow(row, end) {
+						return
+					}
 				}
+				state.outputLine[row][column] = smushResult
 				state.emitSmushDecision(row, column, existing, rowRunes[k], smushResult)
 			} else if column < end {
 				end = column
@@ -628,8 +647,11 @@ func (state *renderState) addCharRowLTR(row int, rowRunes []rune, smushAmt int) 
 	if smushAmt < len(rowRunes) {
 		remaining := rowRunes[smushAmt:]
 		startPos := end
-		copy(state.outputLine[row][end:], remaining)
 		end += len(remaining)
+		if !state.growRow(row, end) {
+			return
+		}
+		copy(state.outputLine[row][startPos:], remaining)
 		state.emitRowAppend(row, startPos, len(remaining), startPos, end)
 	}
 
@@ -809,6 +831,13 @@ func (state *renderState) flushLine() {
 		padding = state.outlineLenLimit - state.outlineLen
 		if padding < 0 {
 			padding = 0
+		}
+		// The padding is not in the row buffers, but it is as much a part of
+		// the line as they are. Dividing keeps this from overflowing a 32-bit
+		// int; charHeight is not zero here.
+		if padding > maxLineRunes/state.charHeight {
+			state.failLineTooLarge()
+			return
 		}
 	}
 

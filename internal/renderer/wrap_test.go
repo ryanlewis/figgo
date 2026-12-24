@@ -586,3 +586,37 @@ func TestWrapDebugEvents(t *testing.T) {
 		t.Errorf("split reasons %v, want %v", reasons, want)
 	}
 }
+
+// The trace marks a rune that the font does not have, also when it is drawn
+// again after a wrap, but not the replacement rune in the text itself.
+func TestDebugMarksReplacedRunes(t *testing.T) {
+	debug.SetEnabled(true)
+	t.Cleanup(func() { debug.SetEnabled(false) })
+
+	font := &parser.Font{Height: 1, Hardblank: '$', Characters: map[rune][]string{
+		'a': {"aa"}, '?': {"??"},
+	}}
+	width, unknown := 7, '?'
+	sink := &eventSink{}
+	got, err := Render("a?\u4e16\u4e16a", font, &Options{Width: &width, UnknownRune: &unknown, Debug: debug.NewSession(sink)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "aa????\n??aa"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	var glyphs string
+	for _, e := range sink.events {
+		if d, ok := e.Data.(debug.GlyphData); ok {
+			glyphs += string(d.Rune)
+			if d.UnknownSubst {
+				glyphs += "!"
+			}
+		}
+	}
+	// The second replaced rune is too wide for the first line, so it is there twice.
+	if want := "a??!?!?!a"; glyphs != want {
+		t.Errorf("glyphs %q, want %q (! marks a replaced rune)", glyphs, want)
+	}
+}

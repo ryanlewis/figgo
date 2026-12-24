@@ -288,11 +288,17 @@ func TestClassifySmushRule(t *testing.T) {
 		{"bigx backslash", '\\', '/', 'Y', 128 | 16, "bigx"},
 		{"bigx angle", '>', '<', 'X', 128 | 16, "bigx"},
 		{"kerning", 'A', 'B', 'B', 64, "kerning"},
+		{"hardblanks", '$', '$', '$', 128 | 32, "hardblank"},
+		{"hardblanks with every rule", '$', '$', '$', 128 | 63, "hardblank"},
+		{"hardblanks without their rule", '$', '$', 0, 128 | 31, "unknown"},
+		{"hardblanks, universal", '$', '$', '$', 128, "universal"},
+		{"one hardblank", '$', '|', 0, 128 | 63, "unknown"},
+		{"one hardblank, universal", '$', '|', '|', 128, "universal"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ClassifySmushRule(tt.lch, tt.rch, tt.result, tt.smushMode)
+			got := ClassifySmushRule(tt.lch, tt.rch, tt.result, '$', tt.smushMode)
 			if got != tt.want {
 				t.Errorf("ClassifySmushRule('%c', '%c', '%c', %d) = %v, want %v",
 					tt.lch, tt.rch, tt.result, tt.smushMode, got, tt.want)

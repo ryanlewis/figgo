@@ -157,7 +157,7 @@ func (state *renderState) emitSplit(reason string, fsmNext, position int) {
 
 // processChar handles a single character with retry logic for line wrapping.
 func (state *renderState) processChar(r rune, charIdx int, font *parser.Font, opts *Options) error {
-	retry := true
+	retry, replaced := true, false
 	for retry {
 		retry = false
 
@@ -165,10 +165,12 @@ func (state *renderState) processChar(r rune, charIdx int, font *parser.Font, op
 		if err != nil {
 			return err
 		}
-		r = resolvedRune
+		if resolvedRune != r {
+			r, replaced = resolvedRune, true // a retry looks up the replacement
+		}
 
 		state.processingSpaceGlyph = (r == ' ')
-		state.emitGlyphEvent(r, glyph)
+		state.emitGlyphEvent(r, glyph, replaced)
 
 		// Use unpadded row-0 width (matches figlet's currcharwidth)
 		glyphWidth := font.CharacterWidths[r]
@@ -209,7 +211,7 @@ func (state *renderState) lookupGlyph(r rune, font *parser.Font, opts *Options) 
 }
 
 // emitGlyphEvent emits a debug event for glyph processing.
-func (state *renderState) emitGlyphEvent(r rune, glyph []string) {
+func (state *renderState) emitGlyphEvent(r rune, glyph []string, replaced bool) {
 	if state.debug == nil {
 		return
 	}
@@ -222,7 +224,7 @@ func (state *renderState) emitGlyphEvent(r rune, glyph []string) {
 		Rune:         r,
 		Width:        glyphWidth,
 		SpaceGlyph:   state.processingSpaceGlyph,
-		UnknownSubst: false,
+		UnknownSubst: replaced,
 	})
 }
 
@@ -627,7 +629,7 @@ func (state *renderState) emitSmushDecision(row, col int, lch, rch, result rune)
 		Lch:    lch,
 		Rch:    rch,
 		Result: result,
-		Rule:   debug.ClassifySmushRule(lch, rch, result, state.smushMode),
+		Rule:   debug.ClassifySmushRule(lch, rch, result, state.hardblank, state.smushMode),
 	})
 }
 

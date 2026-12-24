@@ -17,7 +17,7 @@
 * Implement **controlled smushing rules (1–6)** with correct precedence.
 * Deterministic, **race-safe** rendering with immutable fonts.
 * Golden-test parity with the **C `figlet`** output for selected fonts.
-* Ergonomic Go API + small CLI parity (`-f`, `-w`, `--list-fonts`).
+* Ergonomic Go API + small CLI parity (`-f`, `-w`).
 
 **Non-Goals (MVP)**
 
@@ -222,7 +222,6 @@ const (
 ## 9) CLI (minimal parity)
 
 * `figgo -f <font> "Hello"`
-* `figgo --list-fonts`
 * `figgo -w <columns>` (MVP may ignore wrapping; print warning)
 
 Defaults mirror `figlet` where practical (smushing on if the font dictates it).
@@ -250,7 +249,7 @@ Defaults mirror `figlet` where practical (smushing on if the font dictates it).
 **Golden tests** *(oracle = C `figlet`)*
 
 * Matrix: fonts `{standard, slant, small, big}` × layouts `{full, kern, smush}` × sample strings `{short, mixed symbols, long}`.
-* Commit **fixtures** and a `tools/generate_goldens.sh` script that re-generates them.
+* Commit **fixtures** and a program, `cmd/generate-goldens`, that re-generates them.
 * Test compares **byte-for-byte** output.
 
 **Property/Unit tests**

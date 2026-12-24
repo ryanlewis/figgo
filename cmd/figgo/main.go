@@ -57,11 +57,11 @@ func run() int {
 	pflag.BoolVar(&trimWhitespace, "trim-whitespace", false, "Trim trailing whitespace from each line")
 	pflag.IntVarP(&width, "width", "w", 80, "Maximum output width in characters (1-1000, 0=default)")
 	pflag.BoolVarP(&fullWidth, "full-width", "W", false, "Use full-width mode (no kerning or smushing)")
-	pflag.BoolVarP(&smushMode, "smush", "s", false, "Use smushing mode (characters overlap)")
+	pflag.BoolVarP(&smushMode, "smush", "s", false, "Use the font's own layout (the default)")
 	pflag.BoolVarP(&kernMode, "kern", "k", false, "Use kerning mode (characters touch but don't overlap)")
 	pflag.BoolVar(&debugMode, "debug", false, "Enable debug mode (outputs to stderr)")
-	pflag.StringVar(&debugFile, "debug-file", "", "Write debug output to file instead of stderr")
-	pflag.BoolVar(&debugPretty, "debug-pretty", false, "Use pretty format for debug output (default: JSON)")
+	pflag.StringVar(&debugFile, "debug-file", "", "Enable debug mode and write its output to a file instead of stderr")
+	pflag.BoolVar(&debugPretty, "debug-pretty", false, "Enable debug mode with pretty output instead of JSON")
 	pflag.Parse()
 
 	if showHelp {
@@ -344,7 +344,7 @@ Flags:
 %s
 Unknown rune formats:
   Literal: -u '*'
-  Unicode escape: -u '\u2588'
+  Unicode escape: -u '\u2588' or -u '\U0001F600'
   Unicode notation: -u 'U+2588'
   Decimal: -u '63'
   Hexadecimal: -u '0x3F'

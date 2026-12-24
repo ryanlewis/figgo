@@ -67,12 +67,9 @@ func ClassifySmushRule(lch, rch, result, hardblank rune, smushMode int) string {
 
 	// Check controlled rules in order of precedence
 
-	// Rule 6: Hardblank smushing. No other rule applies to a hardblank.
-	if lch == hardblank || rch == hardblank {
-		if smushMode&smHardblank != 0 && lch == rch {
-			return "hardblank"
-		}
-		return "unknown"
+	// Rule 6: Hardblank smushing. Without it, hardblanks do not smush.
+	if smushMode&smHardblank != 0 && lch == hardblank && rch == hardblank {
+		return "hardblank"
 	}
 
 	// Rule 1: Equal character smushing

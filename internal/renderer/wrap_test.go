@@ -587,6 +587,32 @@ func TestWrapDebugEvents(t *testing.T) {
 	}
 }
 
+// The trace names the hardblank rule, which needs the font's own hardblank.
+func TestDebugNamesHardblankRule(t *testing.T) {
+	debug.SetEnabled(true)
+	t.Cleanup(func() { debug.SetEnabled(false) })
+
+	font := &parser.Font{Height: 1, Hardblank: '#', Characters: map[rune][]string{'a': {"#a#"}}}
+	sink := &eventSink{}
+	got, err := Render("aa", font, &Options{Layout: SMSmush | SMEqual | SMHardblank, Debug: debug.NewSession(sink)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := " a a "; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	var rules []string
+	for _, e := range sink.events {
+		if d, ok := e.Data.(debug.SmushDecisionData); ok {
+			rules = append(rules, d.Rule)
+		}
+	}
+	if want := []string{"hardblank"}; !slices.Equal(rules, want) {
+		t.Errorf("rules %q, want %q", rules, want)
+	}
+}
+
 // The trace marks a rune that the font does not have, also when it is drawn
 // again after a wrap, but not the replacement rune in the text itself.
 func TestDebugMarksReplacedRunes(t *testing.T) {

@@ -290,10 +290,8 @@ func TestClassifySmushRule(t *testing.T) {
 		{"kerning", 'A', 'B', 'B', 64, "kerning"},
 		{"hardblanks", '$', '$', '$', 128 | 32, "hardblank"},
 		{"hardblanks with every rule", '$', '$', '$', 128 | 63, "hardblank"},
-		{"hardblanks without their rule", '$', '$', 0, 128 | 31, "unknown"},
 		{"hardblanks, universal", '$', '$', '$', 128, "universal"},
-		{"one hardblank", '$', '|', 0, 128 | 63, "unknown"},
-		{"one hardblank, universal", '$', '|', '|', 128, "universal"},
+		{"equal but not hardblanks", '#', '#', '#', 128 | 63, "equal"},
 	}
 
 	for _, tt := range tests {

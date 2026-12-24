@@ -5,10 +5,13 @@ import (
 	"encoding/binary"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 var diskCacheMagic = [6]byte{'F', 'I', 'G', 'G', 'O', 0}
@@ -134,7 +137,49 @@ func decodeFont(data []byte) (*Font, error) {
 		return nil, fmt.Errorf("gob decode: %w", err)
 	}
 
-	return gobEntryToFont(&entry), nil
+	font := gobEntryToFont(&entry)
+	if err := checkDecodedFont(font); err != nil {
+		return nil, fmt.Errorf("damaged entry: %w", err)
+	}
+	return font, nil
+}
+
+// checkDecodedFont rejects a font that the parser could not have produced and
+// that would make Render panic, fail or draw the wrong thing. The renderer relies
+// on the parser for all of this, but a damaged entry can still decode. It must
+// accept every parsed font, or that font would never be cached.
+func checkDecodedFont(f *Font) error {
+	if f.Height < 1 {
+		return fmt.Errorf("height %d", f.Height)
+	}
+	if _, ok := f.glyphs[' ']; !ok {
+		return errors.New("no space glyph")
+	}
+	for r, glyph := range f.glyphs {
+		if len(glyph) != f.Height {
+			return fmt.Errorf("glyph %q has %d rows, want %d", r, len(glyph), f.Height)
+		}
+		for _, row := range glyph {
+			if !utf8.ValidString(row) || strings.Contains(row, "\n") {
+				return fmt.Errorf("glyph %q has the row %q", r, row)
+			}
+		}
+	}
+	if f.PrintDirection != 0 && f.PrintDirection != 1 {
+		return fmt.Errorf("print direction %d", f.PrintDirection)
+	}
+	if !utf8.ValidRune(f.Hardblank) || strings.ContainsRune(" \r\n\x00", f.Hardblank) {
+		return fmt.Errorf("hardblank %q", f.Hardblank)
+	}
+	// Layout is worked out from the header values, which are stored next to it.
+	layout, err := NormalizeLayoutFromHeader(f.OldLayout, f.fullLayout, f.fullLayoutSet)
+	if err != nil {
+		return err
+	}
+	if layout.ToLayout() != f.Layout {
+		return fmt.Errorf("layout %v, but the header gives %v", f.Layout, layout.ToLayout())
+	}
+	return nil
 }
 
 // newDiskCache returns nil if the cache directory cannot be resolved.

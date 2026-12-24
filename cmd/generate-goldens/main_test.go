@@ -25,9 +25,11 @@ const (
 	roleGenerator = "generator"
 	roleFiglet    = "figlet"
 
-	// These make the fake figlet refuse -v or -s.
-	noVersionEnv = "GO_TEST_FIGLET_NO_VERSION=1"
-	noSmushEnv   = "GO_TEST_FIGLET_NO_SMUSH=1"
+	// With these the fake figlet refuses -v, prints no version for it, or
+	// refuses -s.
+	failVersionEnv = "GO_TEST_FIGLET_VERSION=fail"
+	noVersionEnv   = "GO_TEST_FIGLET_VERSION=none"
+	noSmushEnv     = "GO_TEST_FIGLET_NO_SMUSH=1"
 
 	// callsEnv names the file where the fake figlet notes its arguments.
 	callsEnv = "GO_TEST_FIGLET_CALLS"
@@ -70,10 +72,14 @@ func fakeFiglet(args []string) int {
 	has := func(arg string) bool { return slices.Contains(args, arg) }
 	switch {
 	case has("-v"):
-		if os.Getenv("GO_TEST_FIGLET_NO_VERSION") != "" {
+		switch os.Getenv("GO_TEST_FIGLET_VERSION") {
+		case "fail":
 			return 1
+		case "none":
+			fmt.Print("FIGlet without a version\n")
+		default:
+			fmt.Print(banner)
 		}
-		fmt.Print(banner)
 	case has("broken"), has("-s") && os.Getenv("GO_TEST_FIGLET_NO_SMUSH") != "":
 		return 1
 	case has("cp437"):
@@ -403,8 +409,8 @@ func TestScanDir(t *testing.T) {
 		t.Parallel()
 		dir := setup(t)
 		got := runGenerator(t, dir, nil, "-out", "out", "-scan-dir", "in", "-fonts", "big",
-			"-fontdir", "elsewhere", "-layouts", "default", "-samples", "a b")
-		wantRun(t, got, 0, "4 generated, 0 skipped")
+			"-fontdir", "elsewhere", "-layouts", "default", "-samples", "a b a")
+		wantRun(t, got, 0, "6 generated, 0 skipped")
 
 		want := make(map[string]string)
 		for _, font := range []string{"A Font", "small"} {
@@ -429,7 +435,7 @@ func TestScanDir(t *testing.T) {
 			t.Parallel()
 			dir := setup(t)
 			writeFile(t, filepath.Join(dir, "in", name), "")
-			args := []string{"-out", "out", "-scan-dir", "in", "-layouts", "default", "-samples", "a"}
+			args := []string{"-out", "out", "-scan-dir", "in/", "-layouts", "default", "-samples", "a"}
 			warning := "cannot use font " + filepath.Join("in", name)
 
 			got := runGenerator(t, dir, nil, append(args, "-strict")...)
@@ -437,7 +443,7 @@ func TestScanDir(t *testing.T) {
 			wantFiles(t, filepath.Join(dir, "out"), nil)
 
 			got = runGenerator(t, dir, nil, args...)
-			wantRun(t, got, 0, "Warning: skipped: "+warning, "Discovered 2 fonts in in", "2 generated, 0 skipped")
+			wantRun(t, got, 0, "Warning: skipped: "+warning, "Discovered 2 fonts in in/", "2 generated, 0 skipped")
 		})
 	}
 }
@@ -454,6 +460,8 @@ func TestFigletOutput(t *testing.T) {
 	}{
 		{"fontdir", nil, []string{"-fontdir", "in", "-fonts", "standard"},
 			golden{art: fakeArt("a", "-d", "in", "-f", "standard", "-w", "80")}},
+		{"-v fails", []string{failVersionEnv}, []string{"-fonts", "standard"},
+			golden{version: "unknown", art: fakeArt("a", "-f", "standard", "-w", "80")}},
 		{"no version", []string{noVersionEnv}, []string{"-fonts", "standard"},
 			golden{version: "unknown", art: fakeArt("a", "-f", "standard", "-w", "80")}},
 		{"not UTF-8", nil, []string{"-fonts", "cp437"}, golden{font: "cp437", art: "██┤"}},

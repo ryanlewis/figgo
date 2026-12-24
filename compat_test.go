@@ -13,19 +13,40 @@ import (
 const (
 	externalFontsDir = "testdata/figlet-fonts"
 	compatGoldensDir = "testdata/goldens-compat"
+
+	// The commit that the goldens were checked against. ci.yml checks out the
+	// same one.
+	externalFontsCommit = "417429ef36ab039cbf192a4424c60aa23fc32de8"
+
+	externalFontCount = 376
+	compatGoldenCount = 3 * externalFontCount // three texts for each font
 )
+
+// requireExternalFonts skips the test when the font collection is missing. With
+// FIGGO_REQUIRE_COMPAT_FONTS=1, which ci.yml sets, it fails instead, so that
+// these tests cannot stop running unnoticed.
+//
+// To run them, clone the collection from the root of the repository:
+//
+//	git clone https://github.com/xero/figlet-fonts testdata/figlet-fonts
+//	git -C testdata/figlet-fonts checkout 417429ef36ab039cbf192a4424c60aa23fc32de8
+func requireExternalFonts(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat(externalFontsDir); err == nil {
+		return
+	}
+	const msg = "no fonts at %s: clone https://github.com/xero/figlet-fonts there and check out %s"
+	if os.Getenv("FIGGO_REQUIRE_COMPAT_FONTS") == "1" {
+		t.Fatalf(msg, externalFontsDir, externalFontsCommit)
+	}
+	t.Skipf(msg, externalFontsDir, externalFontsCommit)
+}
 
 // TestExternalFontCompat walks an external font collection and attempts to
 // parse and render every .flf file.  It reports which fonts fail at parse
 // time vs render time, producing a summary at the end.
-//
-// The test expects the font collection to be cloned into testdata/figlet-fonts:
-//
-//	git clone --depth 1 https://github.com/xero/figlet-fonts testdata/figlet-fonts
 func TestExternalFontCompat(t *testing.T) {
-	if _, err := os.Stat(externalFontsDir); os.IsNotExist(err) {
-		t.Skipf("External font collection not found at %s — clone with: git clone --depth 1 https://github.com/xero/figlet-fonts %s", externalFontsDir, externalFontsDir)
-	}
+	requireExternalFonts(t)
 
 	samples := []string{
 		"Hello",
@@ -59,7 +80,9 @@ func TestExternalFontCompat(t *testing.T) {
 	}
 
 	sort.Strings(fonts)
-	t.Logf("Found %d .flf fonts", len(fonts))
+	if len(fonts) != externalFontCount {
+		t.Fatalf("found %d .flf fonts, want the %d of commit %s", len(fonts), externalFontCount, externalFontsCommit)
+	}
 
 	for _, fontPath := range fonts {
 		rel, _ := filepath.Rel(externalFontsDir, fontPath)
@@ -112,22 +135,20 @@ func TestExternalFontCompat(t *testing.T) {
 	}
 }
 
-// TestCompatGoldenFiles runs golden tests against the external font collection,
-// comparing figgo output to the reference figlet implementation. Mismatches are
-// reported but do not fail the test — this is a compatibility tracking tool.
+// TestCompatGoldenFiles compares figgo's output with goldens made by the
+// reference figlet for every font in the external collection.
+//
+// The nine goldens of Konto, Konto Slant and kontoslant are not what those
+// fonts mean, nor what figlet prints for them. The fonts are Latin-1, where
+// byte 0xB4 is an acute accent, but figgo reads it as CP437 and draws U+2524,
+// and so do the goldens. They pin what figgo does today.
 //
 // Generate golden files with:
 //
 //	go run ./cmd/generate-goldens -scan-dir testdata/figlet-fonts -layouts default -out testdata/goldens-compat
 func TestCompatGoldenFiles(t *testing.T) {
-	if _, err := os.Stat(compatGoldensDir); os.IsNotExist(err) {
-		t.Skipf("Compat golden files not found at %s", compatGoldensDir)
-	}
-	if _, err := os.Stat(externalFontsDir); os.IsNotExist(err) {
-		t.Skipf("External font collection not found at %s", externalFontsDir)
-	}
+	requireExternalFonts(t)
 
-	// Collect all golden files
 	var goldenFiles []string
 	err := filepath.WalkDir(compatGoldensDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -141,18 +162,9 @@ func TestCompatGoldenFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to walk compat goldens directory: %v", err)
 	}
-
-	if len(goldenFiles) == 0 {
-		t.Skip("No compat golden test files found")
+	if len(goldenFiles) != compatGoldenCount {
+		t.Errorf("found %d compat goldens, want %d", len(goldenFiles), compatGoldenCount)
 	}
-
-	sort.Strings(goldenFiles)
-	t.Logf("Found %d compat golden test files", len(goldenFiles))
-
-	passed := 0
-	failed := 0
-	skipped := 0
-	var mismatches []string
 
 	for _, goldenFile := range goldenFiles {
 		relPath, _ := filepath.Rel(compatGoldensDir, goldenFile)
@@ -161,51 +173,26 @@ func TestCompatGoldenFiles(t *testing.T) {
 		t.Run(testName, func(t *testing.T) {
 			metadata, expectedArt, err := parseGoldenFile(goldenFile)
 			if err != nil {
-				t.Skipf("Failed to parse golden file: %v", err)
-				skipped++
-				return
+				t.Fatalf("Failed to parse golden file: %v", err)
 			}
 
-			// Resolve font path
-			fontBaseDir := "fonts"
-			if metadata.FontDir != "" {
-				fontBaseDir = metadata.FontDir
-			}
-			fontPath := filepath.Join(fontBaseDir, metadata.Font+".flf")
-			if _, statErr := os.Stat(fontPath); os.IsNotExist(statErr) {
-				t.Skipf("Font file not found: %s", fontPath)
-				skipped++
-				return
-			}
-
-			font, err := LoadFont(fontPath)
+			font, err := LoadFont(filepath.Join(metadata.FontDir, metadata.Font+".flf"))
 			if err != nil {
-				t.Skipf("Failed to load font: %v", err)
-				skipped++
-				return
+				t.Fatalf("Failed to load font: %v", err)
 			}
 
 			// Set up render options
-			var opts []Option
+			opts := []Option{WithWidth(metadata.Width)}
 			if metadata.Layout != goldenLayoutDefault {
-				layout := mapLayoutString(metadata.Layout)
-				opts = append(opts, WithLayout(layout))
+				opts = append(opts, WithLayout(mapLayoutString(metadata.Layout)))
 			}
 			if metadata.PrintDirection == 1 {
 				opts = append(opts, WithPrintDirection(1))
 			}
-			width := metadata.Width
-			if width == 0 {
-				width = 80
-			}
-			opts = append(opts, WithWidth(width))
 
 			result, err := Render(metadata.Sample, font, opts...)
 			if err != nil {
-				t.Logf("Render failed: %v", err)
-				failed++
-				mismatches = append(mismatches, testName+" (render error)")
-				return
+				t.Fatalf("Render failed: %v", err)
 			}
 
 			// Normalize
@@ -215,26 +202,8 @@ func TestCompatGoldenFiles(t *testing.T) {
 			expectedArt = strings.TrimSuffix(expectedArt, "\n")
 
 			if result != expectedArt {
-				failed++
-				mismatches = append(mismatches, testName)
-				t.Logf("Output mismatch (not a failure — tracking compatibility)")
-			} else {
-				passed++
+				t.Errorf("Output mismatch for %q\ngot:\n%s\nwant:\n%s", metadata.Sample, result, expectedArt)
 			}
 		})
-	}
-
-	total := passed + failed + skipped
-	t.Logf("\n=== COMPAT GOLDEN SUMMARY ===")
-	t.Logf("Total: %d | Passed: %d | Mismatched: %d | Skipped: %d",
-		total, passed, failed, skipped)
-	if total > 0 {
-		t.Logf("Compatibility: %.1f%%", float64(passed)/float64(total)*100)
-	}
-	if len(mismatches) > 0 {
-		t.Logf("Mismatched tests:")
-		for _, m := range mismatches {
-			t.Logf("  - %s", m)
-		}
 	}
 }

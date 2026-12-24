@@ -105,6 +105,18 @@ func evenRows(f *Font) bool {
 	return true
 }
 
+// hasNUL reports whether a glyph of the font contains a NUL.
+func hasNUL(f *Font) bool {
+	for _, glyph := range f.glyphs {
+		for _, row := range glyph {
+			if strings.ContainsRune(row, 0) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // allocated returns how many bytes fn allocates.
 func allocated(fn func()) uint64 {
 	var before, after runtime.MemStats
@@ -146,18 +158,18 @@ func checkRender(t *testing.T, c fuzzRender, extra ...Option) (string, error) {
 	if c.font.Hardblank != ' ' && c.font.Hardblank != '\n' && strings.ContainsRune(out, c.font.Hardblank) {
 		t.Errorf("output contains the hardblank %q: %q", c.font.Hardblank, out)
 	}
+	if strings.ContainsRune(out, 0) && !hasNUL(c.font) {
+		t.Errorf("output contains NUL, which no glyph does: %q", out)
+	}
 	return out, err
 }
 
 // checkLines checks the shape of the output. It needs a font whose rows are even
-// and hold no newline or NUL.
+// and hold no newline or NUL. A NUL ends its row early, which makes it uneven.
 func checkLines(t *testing.T, c fuzzRender, out string) {
 	t.Helper()
 	if out == "" {
 		return
-	}
-	if strings.ContainsRune(out, 0) {
-		t.Errorf("output contains NUL: %q", out)
 	}
 	lines := strings.Split(out, "\n")
 	if len(lines)%c.font.Height != 0 {
@@ -202,6 +214,7 @@ func fuzzFontSeeds(f *testing.F) [][]byte {
 		fuzzFont("flf2a$ 2 1 10 15 0", "x", strings.Repeat("y", 100)),
 		fuzzFont("flf2a$ 2 1 10 0 0", "", "C_"),
 		fuzzFont("flf2a$ 2 1 10 0 0 1", "C  ", "    "),
+		fuzzFont("flf2a$ 2 1 10 0 0 0 128 0", "xxxxx", "y"),
 		// Header counts that the data does not back up.
 		[]byte("flf2a$ 9000000000000000000 1 1 0 0\n"),
 		[]byte("flf2a$ 1 1 1 0 20000000\n"),
@@ -254,7 +267,7 @@ func FuzzParseFontBytes(f *testing.F) {
 			t.Skip("too much work")
 		}
 		out, _ := checkRender(t, c, WithUnknownRune('?'))
-		if !zipped && !bytes.ContainsRune(data, 0) && evenRows(font) {
+		if evenRows(font) && !hasNUL(font) {
 			checkLines(t, c, out)
 		}
 	})

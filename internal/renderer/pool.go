@@ -3,7 +3,6 @@ package renderer
 import (
 	"fmt"
 	"sync"
-	"unicode/utf8"
 )
 
 // Default sizes for buffer allocation
@@ -57,7 +56,7 @@ var runeSlicePool = sync.Pool{
 	},
 }
 
-// writeBufferPool manages write buffers for writeTo
+// writeBufferPool manages write buffers for flushLine
 var writeBufferPool = sync.Pool{
 	New: func() interface{} {
 		buf := make([]byte, 0, 256)
@@ -104,7 +103,6 @@ func (state *renderState) reset(height int, hardblank rune, textLen int) {
 		charHeight:      height,
 		hardblank:       hardblank,
 		outlineLenLimit: defaultOutlineLimit,
-		lastWordBreak:   -1,
 		textLen:         textLen,
 	}
 
@@ -273,50 +271,3 @@ var (
 		'(': true, ')': true, '<': true, '>': true,
 	}
 )
-
-// Pre-calculated capacity for strings.Builder based on typical output
-func calculateBuilderCapacity(height int, maxWidth int) int {
-	// Estimate: height * (maxWidth + 1 for newline)
-	// Add some buffer for safety
-	capacity := height * (maxWidth + 1)
-	if capacity < 1024 {
-		capacity = 1024 // Minimum reasonable size
-	}
-	return capacity
-}
-
-// cachedRuneCount caches the rune count for frequently converted strings
-type runeCache struct {
-	str   string
-	count int
-}
-
-// Small cache for current character rows (usually just a few rows)
-var runeConversionCache = make([]runeCache, 0, defaultMaxHeight)
-
-// getCachedRuneCount returns the rune count for a string, using cache if possible.
-//
-// Caching Strategy:
-// Frequently used glyph rows (like the same characters appearing multiple times)
-// benefit from caching their rune counts. This micro-optimization reduces the
-// overhead of UTF-8 scanning for repeated strings.
-//
-// Cache Characteristics:
-// - Small cache size (defaultMaxHeight = 20 entries)
-// - Only caches strings < 128 runes (avoid caching large strings)
-// - Simple linear search (fast for small cache)
-// - Falls back to utf8.RuneCountInString for cache misses
-//
-// This provides measurable performance benefits when rendering the same
-// character multiple times in a string.
-func getCachedRuneCount(s string) int {
-	// Check cache
-	for i := range runeConversionCache {
-		if runeConversionCache[i].str == s {
-			return runeConversionCache[i].count
-		}
-	}
-
-	// Fall back to standard count
-	return utf8.RuneCountInString(s)
-}

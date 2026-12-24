@@ -521,13 +521,17 @@ func TestSlugify(t *testing.T) {
 		{"..a -- b..", "a_b", ""},
 	}
 
+	// The published module does not have testdata.
+	_, err := os.Stat("../../testdata")
+	haveGoldens := err == nil
+
 	seen := make(map[string]bool)
 	for _, tt := range tests {
 		seen[tt.sample] = true
 		if got := slugify(tt.sample); got != tt.want {
 			t.Errorf("slugify(%q) = %q, want %q", tt.sample, got, tt.want)
 		}
-		if tt.dir != "" {
+		if haveGoldens && tt.dir != "" {
 			if _, err := os.Stat(filepath.Join(tt.dir, tt.want+".md")); err != nil {
 				t.Errorf("no golden for %q: %v", tt.sample, err)
 			}

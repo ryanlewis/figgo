@@ -148,6 +148,9 @@ jobs:
           go mod verify
           git diff --exit-code go.mod go.sum
 
+      - name: Check that go install can fetch the module
+        run: bash .github/check-module.sh
+
   vuln:
     name: Vulnerability Check
     runs-on: ubuntu-latest

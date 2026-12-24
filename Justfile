@@ -51,8 +51,12 @@ coverage:
 generate-goldens:
     go run ./cmd/generate-goldens
 
-# Run CI checks locally (lint, test, build)
-ci: lint test build
+# Check that Go can pack the last commit as a module, as go install needs
+check-module:
+    bash .github/check-module.sh
+
+# Run CI checks locally (lint, test, build, check-module)
+ci: lint test build check-module
     @echo "All CI checks passed!"
 
 # Manage Go module dependencies

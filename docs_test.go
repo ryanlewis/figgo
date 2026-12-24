@@ -44,6 +44,9 @@ func TestDocsValidation(t *testing.T) {
 	})
 
 	t.Run("golden test directories match fonts", func(t *testing.T) {
+		if _, err := os.Stat("testdata"); os.IsNotExist(err) {
+			t.Skip("testdata is not part of the published module")
+		}
 		fonts := []string{"standard", "slant", "small", "big"}
 		layouts := []string{"default", "full-width", "kerning", "smushing"}
 		for _, font := range fonts {

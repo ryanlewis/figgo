@@ -20,7 +20,7 @@
 // # Thread Safety Summary
 //
 //   - Font: Immutable, safe for concurrent reads
-//   - FontCache: Thread-safe with RWMutex
+//   - FontCache: Safe for concurrent use
 //   - Render/RenderTo: Safe to call concurrently with same Font
 //   - Global state: Uses atomic operations or is immutable
 package figgo

@@ -18,7 +18,7 @@ func contentHash(data []byte) string {
 // Path-based keys use the file path directly; byte-based keys use a
 // "sha256:" prefixed content hash to avoid collisions.
 type FontCache struct {
-	mu        sync.RWMutex
+	mu        sync.Mutex // guards fonts and lru; a lookup also writes, to update recency
 	fonts     map[string]*cacheEntry
 	lru       *lruList
 	maxSize   int
@@ -179,17 +179,17 @@ func (c *FontCache) ParseFont(data []byte) (*Font, error) {
 
 // lookup checks the in-memory cache. Increments hits on success; callers handle misses.
 func (c *FontCache) lookup(key string) (*Font, bool) {
-	c.mu.RLock()
-	entry, exists := c.fonts[key]
-	c.mu.RUnlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
+	entry, exists := c.fonts[key]
 	if !exists {
 		return nil, false
 	}
 
-	c.mu.Lock()
+	// Same critical section as the map read: once the lock is dropped, the node
+	// may be evicted, and moving it would link it back into the list.
 	c.lru.moveToFront(entry.lruNode)
-	c.mu.Unlock()
 
 	c.hits.Add(1)
 	return entry.font, true
@@ -243,9 +243,9 @@ func (c *FontCache) Clear() {
 // Stats returns cache statistics.
 // This method is safe for concurrent use.
 func (c *FontCache) Stats() CacheStats {
-	c.mu.RLock()
+	c.mu.Lock()
 	size := len(c.fonts)
-	c.mu.RUnlock()
+	c.mu.Unlock()
 
 	return CacheStats{
 		Size:      size,

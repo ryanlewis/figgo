@@ -219,9 +219,11 @@ func (state *renderState) smushAmount() int {
 	maxSmush := state.currentCharWidth
 
 	for row := 0; row < state.charHeight; row++ {
-		// Apply RTL cap before row calculation
-		if state.right2left != 0 && maxSmush > defaultOutlineLimit {
-			maxSmush = defaultOutlineLimit
+		// The new glyph goes in front of the row, so it cannot overlap more than
+		// the row holds. For the first glyph that is nothing: it keeps its
+		// trailing blanks.
+		if state.right2left != 0 {
+			maxSmush = min(maxSmush, state.rowLengths[row])
 		}
 
 		var rowResult smushRowResult

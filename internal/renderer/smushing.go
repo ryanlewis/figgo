@@ -212,10 +212,6 @@ func (state *renderState) smushAmount() int {
 		return 0
 	}
 
-	// Get a pooled rune buffer for conversions
-	runeBuffer := acquireRuneSlice()
-	defer releaseRuneSlice(runeBuffer)
-
 	maxSmush := state.currentCharWidth
 
 	for row := 0; row < state.charHeight; row++ {
@@ -228,9 +224,9 @@ func (state *renderState) smushAmount() int {
 
 		var rowResult smushRowResult
 		if state.right2left != 0 {
-			runeBuffer, rowResult = state.smushAmountRTL(row, runeBuffer)
+			rowResult = state.smushAmountRTL(row)
 		} else {
-			runeBuffer, rowResult = state.smushAmountLTR(row, runeBuffer)
+			rowResult = state.smushAmountLTR(row)
 		}
 
 		// Adjust amount based on character overlap rules
@@ -281,13 +277,11 @@ func (state *renderState) adjustSmushAmount(r smushRowResult) (int, string) {
 }
 
 // smushAmountRTL calculates the overlap for a single row in RTL mode.
-func (state *renderState) smushAmountRTL(row int, runeBuffer []rune) ([]rune, smushRowResult) {
+func (state *renderState) smushAmountRTL(row int) smushRowResult {
 	var r smushRowResult
 
 	// Find rightmost non-space in current character
-	rowStr := state.currentChar[row]
-	runeBuffer = runeBufferFromString(runeBuffer, rowStr)
-	currRunes := runeBuffer
+	currRunes := state.decodeRow(state.currentChar[row])
 
 	// Match figlet.c: charbd is the INDEX of the rightmost non-space
 	r.charBoundary = len(currRunes)
@@ -318,11 +312,11 @@ func (state *renderState) smushAmountRTL(row int, runeBuffer []rune) ([]rune, sm
 	}
 
 	r.amt = r.lineBoundary + state.currentCharWidth - 1 - r.charBoundary
-	return runeBuffer, r
+	return r
 }
 
 // smushAmountLTR calculates the overlap for a single row in LTR mode.
-func (state *renderState) smushAmountLTR(row int, runeBuffer []rune) ([]rune, smushRowResult) {
+func (state *renderState) smushAmountLTR(row int) smushRowResult {
 	var r smushRowResult
 
 	// Find the rightmost non-space character in output line
@@ -341,9 +335,7 @@ func (state *renderState) smushAmountLTR(row int, runeBuffer []rune) ([]rune, sm
 
 	// Find the leftmost non-space in current character
 	r.charBoundary = 0
-	rowStr := state.currentChar[row]
-	runeBuffer = runeBufferFromString(runeBuffer, rowStr)
-	currRunes := runeBuffer
+	currRunes := state.decodeRow(state.currentChar[row])
 
 	for {
 		if r.charBoundary < len(currRunes) {
@@ -359,19 +351,18 @@ func (state *renderState) smushAmountLTR(row int, runeBuffer []rune) ([]rune, sm
 	}
 
 	r.amt = r.charBoundary + state.outlineLen - 1 - r.lineBoundary
-	return runeBuffer, r
+	return r
 }
 
-// runeBufferFromString converts a string to runes using a pooled buffer.
-func runeBufferFromString(buf []rune, s string) []rune {
-	needed := len(s)
-	if cap(buf) < needed {
-		buf = make([]rune, 0, needed)
-	} else {
-		buf = buf[:0]
+// decodeRow converts a glyph row to runes. The result shares one buffer, so it
+// is only valid until the next call.
+func (state *renderState) decodeRow(s string) []rune {
+	if cap(state.glyphRow) < len(s) {
+		state.glyphRow = make([]rune, 0, max(len(s), 64))
 	}
+	row := state.glyphRow[:0]
 	for _, r := range s {
-		buf = append(buf, r)
+		row = append(row, r)
 	}
-	return buf
+	return row
 }

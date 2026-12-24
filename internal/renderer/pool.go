@@ -47,23 +47,6 @@ var renderStatePool = sync.Pool{
 	},
 }
 
-// runeSlicePool manages rune slices for string conversions
-var runeSlicePool = sync.Pool{
-	New: func() interface{} {
-		// Start with reasonable capacity for most glyph lines
-		buf := make([]rune, 0, 64)
-		return &buf
-	},
-}
-
-// writeBufferPool manages write buffers for flushLine
-var writeBufferPool = sync.Pool{
-	New: func() interface{} {
-		buf := make([]byte, 0, 256)
-		return &buf
-	},
-}
-
 // acquireRenderState gets a renderState from the pool and initializes it.
 //
 // State Initialization Strategy:
@@ -100,6 +83,7 @@ func (state *renderState) reset(height int, hardblank rune, textLen int) {
 		rowLengths:      state.rowLengths,
 		inputBuffer:     state.inputBuffer,
 		outputBuffer:    state.outputBuffer[:0],
+		glyphRow:        state.glyphRow,
 		charHeight:      height,
 		hardblank:       hardblank,
 		outlineLenLimit: defaultOutlineLimit,
@@ -203,6 +187,10 @@ func releaseRenderState(state *renderState) {
 		state.outputBuffer = nil
 	}
 
+	if cap(state.glyphRow) > maxRetainOutputLine {
+		state.glyphRow = nil
+	}
+
 	// Check each output line, and all of them together for tall fonts
 	kept := 0
 	for i := range state.outputLine {
@@ -214,52 +202,6 @@ func releaseRenderState(state *renderState) {
 
 	// Return to pool
 	renderStatePool.Put(state)
-}
-
-// acquireRuneSlice gets a rune slice from the pool
-func acquireRuneSlice() []rune {
-	bufPtrInterface := runeSlicePool.Get()
-	bufPtr, ok := bufPtrInterface.(*[]rune)
-	if !ok {
-		// Fallback: allocate new buffer
-		buf := make([]rune, 0, 64)
-		return buf
-	}
-	buf := *bufPtr
-	return buf[:0] // Reset length but keep capacity
-}
-
-// releaseRuneSlice returns a rune slice to the pool
-func releaseRuneSlice(buf []rune) {
-	if buf == nil || cap(buf) < 32 {
-		return // Don't pool small buffers
-	}
-	// Clear references to help GC
-	for i := range buf {
-		buf[i] = 0
-	}
-	runeSlicePool.Put(&buf)
-}
-
-// acquireWriteBuffer gets a write buffer from the pool
-func acquireWriteBuffer() []byte {
-	bufPtrInterface := writeBufferPool.Get()
-	bufPtr, ok := bufPtrInterface.(*[]byte)
-	if !ok {
-		// Fallback: allocate new buffer
-		buf := make([]byte, 0, 256)
-		return buf
-	}
-	buf := *bufPtr
-	return buf[:0] // Reset length but keep capacity
-}
-
-// releaseWriteBuffer returns a write buffer to the pool
-func releaseWriteBuffer(buf []byte) {
-	if buf == nil || cap(buf) < 128 {
-		return // Don't pool small buffers
-	}
-	writeBufferPool.Put(&buf)
 }
 
 // Lookup tables for smushing rules to avoid repeated string searches

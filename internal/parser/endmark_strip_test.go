@@ -46,6 +46,14 @@ da@ta@@@
 				ValidateSpace(t, f, []string{"te@st", "da@ta"})
 			},
 		},
+		{
+			// As in figlet, the endmark is the last character that is not blank.
+			name:  "blanks_after_endmark",
+			input: "flf2a@ 2 2 10 0 0\nte st@ \ndata @@ \t \r\n",
+			validate: func(t *testing.T, f *Font) {
+				ValidateSpace(t, f, []string{"te st", "data "})
+			},
+		},
 	}
 
 	for _, tt := range tests {

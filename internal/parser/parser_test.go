@@ -431,12 +431,6 @@ func TestParse_HugeHeaderCounts(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Fatalf("Parse() panicked: %v", r)
-				}
-			}()
-
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
 			_, err := Parse(strings.NewReader(tt.input))

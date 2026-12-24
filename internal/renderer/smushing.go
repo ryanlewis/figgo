@@ -219,9 +219,11 @@ func (state *renderState) smushAmount() int {
 	maxSmush := state.currentCharWidth
 
 	for row := 0; row < state.charHeight; row++ {
-		// Apply RTL cap before row calculation
-		if state.right2left != 0 && maxSmush > defaultOutlineLimit {
-			maxSmush = defaultOutlineLimit
+		// The new glyph goes in front of the row, so it cannot overlap more than
+		// the row holds. For the first glyph that is nothing: it keeps its
+		// trailing blanks.
+		if state.right2left != 0 {
+			maxSmush = min(maxSmush, state.rowLengths[row])
 		}
 
 		var rowResult smushRowResult
@@ -303,8 +305,12 @@ func (state *renderState) smushAmountRTL(row int, runeBuffer []rune, _ int) ([]r
 
 	// Find leftmost non-space in output line
 	r.lineBoundary = 0
-	for r.lineBoundary < state.rowLengths[row] {
-		r.ch2 = state.outputLine[row][r.lineBoundary]
+	for {
+		if r.lineBoundary >= state.rowLengths[row] {
+			r.ch2 = 0 // The row is blank
+			break
+		}
+		r.ch2 = state.outputLine[row][state.rowLengths[row]-1-r.lineBoundary]
 		if r.ch2 != ' ' {
 			break
 		}

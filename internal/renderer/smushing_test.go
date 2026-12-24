@@ -394,9 +394,9 @@ func TestSmushAmt(t *testing.T) {
 				currentCharWidth: 3,
 				charHeight:       2,
 				right2left:       1,
-				outputLine: [][]rune{
-					[]rune("  ABC"),
-					[]rune("  DEF"),
+				outputLine: [][]rune{ // held reversed
+					[]rune("CBA  "),
+					[]rune("FED  "),
 				},
 				rowLengths:  []int{5, 5},
 				currentChar: []string{"XY ", "12 "},

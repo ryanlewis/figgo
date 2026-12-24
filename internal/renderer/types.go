@@ -70,6 +70,7 @@ type renderState struct {
 	right2left        int // Print direction (0=LTR, 1=RTL)
 	smushMode         int // Smushing mode calculated from layout
 	inputCount        int // Count of characters in input buffer
+	textLen           int // Length of the input text, for sizing rows
 	lastWordBreak     int // Position of last space/word boundary in inputBuffer
 	wordbreakmode     int // State machine for line breaking
 

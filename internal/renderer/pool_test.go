@@ -44,6 +44,7 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		hardblank:       '$',
 		outlineLenLimit: defaultOutlineLimit,
 		lastWordBreak:   -1,
+		textLen:         2,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after reset:\n got  %+v\n want %+v", got, want)

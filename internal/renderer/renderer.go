@@ -274,6 +274,7 @@ func (state *renderState) handleOversizedFirstChar(glyph []string, charIdx int) 
 	}
 	for row := 0; row < state.charHeight; row++ {
 		runeSlice := []rune(glyph[row])
+		state.growRow(row, min(len(runeSlice), state.outlineLenLimit))
 		if state.right2left != 0 && state.outlineLenLimit > 1 {
 			start := len(runeSlice) - state.outlineLenLimit
 			if start < 0 {
@@ -524,7 +525,11 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 	// Get temp buffer from pool for RTL processing
 	var tempLine []rune
 	if state.right2left != 0 {
-		tempLine = acquireTempLine()
+		longest := 0
+		for _, n := range state.rowLengths {
+			longest = max(longest, n)
+		}
+		tempLine = acquireTempLine(state.currentCharWidth + longest)
 		defer releaseTempLine(tempLine)
 	}
 
@@ -592,7 +597,8 @@ func (state *renderState) addCharRowRTL(row int, rowRunes, tempLine []rune, smus
 		state.emitRowAppend(row, appendStart, end-smushAmt, appendStart, tempEnd)
 	}
 
-	copy(state.outputLine[row][:tempEnd], tempLine[:tempEnd])
+	state.growRow(row, tempEnd)
+	copy(state.outputLine[row], tempLine[:tempEnd])
 	state.rowLengths[row] = tempEnd
 }
 
@@ -614,10 +620,11 @@ func (state *renderState) addCharRowLTR(row int, rowRunes []rune, smushAmt int) 
 		if k < len(rowRunes) {
 			smushResult := state.smush(existing, rowRunes[k])
 			if smushResult != 0 {
-				state.outputLine[row][column] = smushResult
 				if column >= end {
 					end = column + 1
+					state.growRow(row, end)
 				}
+				state.outputLine[row][column] = smushResult
 				state.emitSmushDecision(row, column, existing, rowRunes[k], smushResult)
 			} else if column < end {
 				end = column
@@ -628,8 +635,9 @@ func (state *renderState) addCharRowLTR(row int, rowRunes []rune, smushAmt int) 
 	if smushAmt < len(rowRunes) {
 		remaining := rowRunes[smushAmt:]
 		startPos := end
-		copy(state.outputLine[row][end:], remaining)
 		end += len(remaining)
+		state.growRow(row, end)
+		copy(state.outputLine[row][startPos:], remaining)
 		state.emitRowAppend(row, startPos, len(remaining), startPos, end)
 	}
 

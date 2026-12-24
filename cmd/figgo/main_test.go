@@ -319,14 +319,15 @@ func TestCLIHelp(t *testing.T) {
 
 	for _, args := range [][]string{{"-h"}, {"--help"}, {"--help", "--version", "text"}} {
 		got := runCLI(t, t.TempDir(), nil, args...)
-		if got.code != 0 || !strings.Contains(got.stdout, "figgo [flags] <text>") {
-			t.Errorf("figgo %q: got exit %d, stdout:\n%s\nwant exit 0 and the usage line", args, got.code, got.stdout)
+		if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "figgo [flags] <text>") {
+			t.Errorf("figgo %q: got exit %d\nstdout:\n%s\nstderr:\n%s\nwant exit 0, empty stderr and the usage line",
+				args, got.code, got.stdout, got.stderr)
 		}
 		for _, name := range []string{
 			"font", "unknown-rune", "version", "help", "trim-whitespace", "width",
 			"full-width", "smush", "kern", "debug", "debug-file", "debug-pretty",
 		} {
-			if !strings.Contains(got.stdout+got.stderr, "--"+name) {
+			if !strings.Contains(got.stdout, "--"+name) {
 				t.Errorf("figgo %q does not list --%s", args, name)
 			}
 		}
@@ -346,13 +347,8 @@ func TestCLINoText(t *testing.T) {
 	t.Parallel()
 
 	dir := boxedDir(t)
-	got := runCLI(t, dir, nil, "-f", "boxed")
-	if got.code != 1 || !strings.Contains(got.stderr, "no text provided") {
-		t.Errorf("got exit %d, stderr:\n%s\nwant exit 1 and \"no text provided\"", got.code, got.stderr)
-	}
-	if !strings.Contains(got.stdout+got.stderr, "figgo [flags] <text>") {
-		t.Error("usage line not shown")
-	}
+	help := runCLI(t, dir, nil, "--help").stdout
+	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed"), 1, "Error: no text provided\n"+help)
 }
 
 func TestCLIBadFlags(t *testing.T) {
@@ -659,6 +655,8 @@ func TestCLIDebug(t *testing.T) {
 		{"FIGGO_DEBUG=1", []string{"FIGGO_DEBUG=1"}, nil, false, checkJSONTrace},
 		{"FIGGO_DEBUG=1 pretty", []string{"FIGGO_DEBUG=1"}, []string{"--debug-pretty"}, false, checkPrettyTrace},
 		{"FIGGO_DEBUG=1 and --debug-file", []string{"FIGGO_DEBUG=1"}, []string{"--debug-file", traceFile}, true, checkJSONTrace},
+		{"--debug-pretty", nil, []string{"--debug-pretty"}, false, checkPrettyTrace},
+		{"FIGGO_DEBUG_PRETTY=1", []string{"FIGGO_DEBUG_PRETTY=1"}, nil, false, noTrace},
 		{"FIGGO_DEBUG=0", []string{"FIGGO_DEBUG=0"}, nil, false, noTrace},
 	}
 

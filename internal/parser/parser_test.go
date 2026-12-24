@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -410,5 +411,58 @@ func TestParseHeaderEdgeCases(t *testing.T) {
 				t.Errorf("ParseHeader() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestParse_HugeHeaderCounts checks that a truncated font fails with the normal
+// EOF error, at a cost set by the input rather than by the header's numbers.
+func TestParse_HugeHeaderCounts(t *testing.T) {
+	const maxAlloc = 1 << 20
+
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{"height_overflows_makeslice", "flf2a$ 9000000000000000000 1 1 0 0\n"},
+		{"height_large", "flf2a$ 20000000 1 1 0 0\n"},
+		{"comment_lines_overflow_makeslice", "flf2a$ 1 1 1 0 9000000000000000000\n"},
+		{"comment_lines_large", "flf2a$ 1 1 1 0 20000000\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := Parse(strings.NewReader(tt.input))
+			runtime.ReadMemStats(&after)
+
+			if err == nil || !strings.Contains(err.Error(), "unexpected EOF") {
+				t.Errorf("Parse() error = %v, want unexpected EOF", err)
+			}
+			if got := after.TotalAlloc - before.TotalAlloc; got > maxAlloc {
+				t.Errorf("Parse() allocated %d bytes for a %d-byte input, want at most %d",
+					got, len(tt.input), maxAlloc)
+			}
+		})
+	}
+}
+
+// TestParse_LargeRealCounts checks that a font which really has as many lines as
+// its header says is read in full, however large those numbers are.
+func TestParse_LargeRealCounts(t *testing.T) {
+	const lines = 5000
+	input := "flf2a$ 5000 1 10 0 5000\n" +
+		strings.Repeat("comment\n", lines) +
+		strings.Repeat("x@\n", lines)
+
+	font, err := Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("Parse() unexpected error = %v", err)
+	}
+	if got := len(font.Comments); got != lines {
+		t.Errorf("got %d comments, want %d", got, lines)
+	}
+	if got := len(MustGetChar(t, font, ' ')); got != lines {
+		t.Errorf("got %d glyph rows, want %d", got, lines)
 	}
 }

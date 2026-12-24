@@ -10,6 +10,10 @@ const (
 	// Buffer pool sizes
 	scannerBufferSize    = 64 * 1024       // 64KB per scanner
 	maxScannerBufferSize = 4 * 1024 * 1024 // 4MB max
+
+	// maxLinesHint caps the capacity reserved from a line count in the font
+	// header. The count is untrusted; longer slices grow as lines are read.
+	maxLinesHint = 256
 )
 
 // scannerPool manages a pool of scanner buffers to reduce allocations.

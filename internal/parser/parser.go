@@ -452,7 +452,7 @@ func parseOptionalFields(fields []string, font *Font) error {
 
 // readCommentLines reads the specified number of comment lines
 func readCommentLines(scanner *bufio.Scanner, font *Font) error {
-	font.Comments = make([]string, 0, font.CommentLines)
+	font.Comments = make([]string, 0, min(font.CommentLines, maxLinesHint))
 	for i := 0; i < font.CommentLines; i++ {
 		if !scanner.Scan() {
 			if err := scanner.Err(); err != nil {
@@ -621,7 +621,7 @@ func stripTrailingRun(line string) (body string, endmark rune, runLen int) {
 // Memory optimization: Uses pooled slices for glyphs and warnings to reduce
 // allocations in high-throughput scenarios.
 func parseGlyph(scanner *bufio.Scanner, height, maxLength int) (glyph, warnings []string, row0Width int, err error) {
-	glyph = acquireGlyphSlice(height)
+	glyph = acquireGlyphSlice(min(height, maxLinesHint))
 	warnings = acquireWarnings()
 	maxWidth := 0 // track widest row for padding
 

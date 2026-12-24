@@ -35,10 +35,11 @@ type fuzzRender struct {
 // layout pick the font's own layout, kerning, smushing (with the low six bits
 // as its rules) or full width.
 func (c fuzzRender) options(extra ...Option) []Option {
-	opts := []Option{WithPrintDirection(0)}
+	direction := 0
 	if c.rtl {
-		opts[0] = WithPrintDirection(1)
+		direction = 1
 	}
+	opts := []Option{WithPrintDirection(direction)}
 	switch c.layout >> 6 {
 	case 1:
 		opts = append(opts, WithLayout(FitKerning))
@@ -313,10 +314,10 @@ func trimLines(s string) string {
 // FuzzDecodeFont decodes arbitrary bytes as a disk cache entry, which may be
 // damaged or written by something else, and renders with the result.
 func FuzzDecodeFont(f *testing.F) {
-	for _, data := range fuzzFontSeeds(f)[:6] {
+	for _, data := range fuzzFontSeeds(f) {
 		font, err := ParseFontBytes(data)
 		if err != nil {
-			f.Fatal(err)
+			continue // a seed with a bad header
 		}
 		entry, err := encodeFont(font)
 		if err != nil {

@@ -164,9 +164,9 @@ func checkRender(t *testing.T, c fuzzRender, extra ...Option) (string, error) {
 	return out, err
 }
 
-// checkLines checks the shape of the output. Without a width the limit comes from
-// the first rows, and at a width of 1 long rows are not cut, as in figlet. In both
-// cases the font needs even rows without a NUL, which would end its row early.
+// checkLines checks the shape of the output. Without a width, or at a width of 1,
+// the limit comes from the first rows. The font then needs even rows without a
+// NUL, which would end its row early.
 func checkLines(t *testing.T, c fuzzRender, out string) {
 	t.Helper()
 	if out == "" {
@@ -177,12 +177,16 @@ func checkLines(t *testing.T, c fuzzRender, out string) {
 		t.Errorf("got %d lines, want a multiple of the height %d: %q", len(lines), c.font.Height, out)
 	}
 	limit := c.lineWidth()
-	if limit == 0 {
-		// No line can be longer than all the glyphs side by side.
+	if limit <= 1 {
+		widest := 0
 		for _, glyph := range c.font.glyphs {
-			limit = max(limit, utf8.RuneCountInString(glyph[0]))
+			widest = max(widest, utf8.RuneCountInString(glyph[0]))
 		}
-		limit *= utf8.RuneCountInString(c.text)
+		if limit == 1 {
+			limit = widest // each glyph is drawn in full on its own line
+		} else {
+			limit = widest * utf8.RuneCountInString(c.text)
+		}
 	}
 	for _, line := range lines {
 		if n := utf8.RuneCountInString(line); n > limit {

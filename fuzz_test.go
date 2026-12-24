@@ -93,8 +93,7 @@ func (c fuzzRender) allocLimit() uint64 {
 	return uint64(8<<20 + 64*c.work() + redraws*48<<10*(len(c.text)+1))
 }
 
-// evenRows reports whether all rows of each glyph have the same width. Only then
-// does every line keep to the width, because lines wrap on the first row alone.
+// evenRows reports whether all rows of each glyph have the same width.
 func evenRows(f *Font) bool {
 	for _, glyph := range f.glyphs {
 		for _, row := range glyph {
@@ -165,8 +164,9 @@ func checkRender(t *testing.T, c fuzzRender, extra ...Option) (string, error) {
 	return out, err
 }
 
-// checkLines checks the shape of the output. It needs a font whose rows are even
-// and hold no newline or NUL. A NUL ends its row early, which makes it uneven.
+// checkLines checks the shape of the output. Without a width the limit comes from
+// the first rows, and at a width of 1 long rows are not cut, as in figlet. In both
+// cases the font needs even rows without a NUL, which would end its row early.
 func checkLines(t *testing.T, c fuzzRender, out string) {
 	t.Helper()
 	if out == "" {
@@ -246,6 +246,7 @@ func FuzzParseFontBytes(f *testing.F) {
 	for i, data := range fuzzFontSeeds(f) {
 		f.Add(data, "ab c  d\nW", uint8(0), i%2 == 0, int16(20))
 		f.Add(data, "a/\\ [] é", uint8(0x80), i%2 == 1, int16(0))
+		f.Add(data, "a\n", uint8(0), i%2 == 0, int16(1))
 	}
 
 	f.Fuzz(func(t *testing.T, data []byte, text string, layout uint8, rtl bool, width int16) {
@@ -274,7 +275,7 @@ func FuzzParseFontBytes(f *testing.F) {
 			t.Skip("too much work")
 		}
 		out, _ := checkRender(t, c, WithUnknownRune('?'))
-		if evenRows(font) && !hasNUL(font) {
+		if c.lineWidth() > 1 || evenRows(font) && !hasNUL(font) {
 			checkLines(t, c, out)
 		}
 	})
@@ -345,6 +346,7 @@ func FuzzDecodeFont(f *testing.F) {
 		}
 		f.Add(entry, "ab c\nW", uint8(0), false, int16(20))
 		f.Add(entry[:len(entry)/2], "ab", uint8(0x80), true, int16(0))
+		f.Add(entry, "a\n", uint8(0), false, int16(1))
 	}
 	// Heights that do not match the glyphs, which used to crash the renderer.
 	for _, font := range []*Font{
@@ -387,7 +389,7 @@ func FuzzDecodeFont(f *testing.F) {
 			t.Skip("too much work")
 		}
 		out, _ := checkRender(t, c, WithUnknownRune('?'))
-		if evenRows(font) && !hasNUL(font) {
+		if c.lineWidth() > 1 || evenRows(font) && !hasNUL(font) {
 			checkLines(t, c, out)
 		}
 	})

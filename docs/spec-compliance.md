@@ -2,15 +2,15 @@
 
 This document is the **source of truth** for how Figgo interprets **FIGfont v2** and maps font header data to Figgo's runtime `Layout` flags and rendering behavior. When a PR claims "spec compliant," reviewers should validate it against this page.
 
-**Status**: ✅ **FULLY COMPLIANT** with FIGfont v2 specification for required character parsing (as of issue #6 implementation)
+**Status**: Figgo reads the characters that FIGfont v2 requires and renders them horizontally, as figlet 2.2.5 does. [Section 11](#11-known-deviations) lists what differs.
 
 ---
 
 ## 1) Purpose & Scope
 
-* Covers **horizontal** rendering only (MVP): fitting modes, smushing rules, print direction, and hardblank handling.
+* Covers **horizontal** rendering only: fitting modes, smushing rules, print direction, and hardblank handling.
 * Defines how to read FIGfont headers and normalize layout information.
-* Establishes a **test matrix** and a **review checklist** for compliance.
+* Describes the golden tests and gives a **review checklist** for compliance.
 
 ---
 
@@ -22,7 +22,7 @@ This document is the **source of truth** for how Figgo interprets **FIGfont v2**
 * **OldLayout** (legacy) and **FullLayout** (bitmask)
 * **PrintDirection** (0 = LTR, 1 = RTL)
 * **CommentLines**
-* Glyph blocks for ASCII 32–126 plus German characters 196, 214, 220, 228, 246, 252, 223 (full spec compliance)
+* Glyph blocks for ASCII 32–126 plus German characters 196, 214, 220, 228, 246, 252, 223, which are all that the spec requires
 
 ---
 
@@ -37,17 +37,15 @@ Valid range: `-1..63`
 * **`0..63`** → Horizontal layout modes encoded as follows:
   * **`0`** → Horizontal **Fitting** (kerning - minimal spacing without character overlap)
   * **`1..63`** → Horizontal **Smushing** with controlled rules:
-    * Bits 0-5 encode smushing rules 1-6 respectively
+    * Bits 0-4 encode smushing rules 1-5 respectively
+    * Bit 5 is not a rule here, as in figlet: `63` means rules 1-5, and `32` means universal smushing
     * Example: `3` = bits 0+1 = rules 1+2 enabled
-    * Example: `63` = all 6 rules enabled
-
-**Note**: OldLayout cannot express universal smushing. When `OldLayout = 0`, it means kerning/fitting for backward compatibility, NOT universal smushing.
 
 Invalid values (`< -1` or `> 63`) produce an error.
 
 ### 3.2 FullLayout → Layout
 
-Valid range: `0..32767`
+The spec allows `0..32767`. Like figlet, Figgo does not check the range and reads only the bits below.
 
 #### Horizontal Layout (bits 0-7):
 * **Bits 0-5** — Smushing rules:
@@ -85,7 +83,7 @@ func NormalizeLayoutFromHeader(oldLayout int, fullLayout int, fullLayoutSet bool
 ```
 
 This function:
-1. Validates ranges (`OldLayout`: -1..63, `FullLayout`: 0..32767)
+1. Returns an error if `OldLayout` is outside -1..63
 2. Applies precedence rules based on `fullLayoutSet`
 3. Returns a `NormalizedLayout` struct with separate horizontal/vertical modes and rules
 4. Converts to the simplified `Layout` bitmask for rendering via `ToLayout()`
@@ -126,12 +124,12 @@ Left: "_"    Right: "["    Result: "["
 ```
 
 ### Rule 3: Hierarchy
-Class priority: `|` > `/\\` > `[]` > `{}` > `()` > `<>`; when classes differ, the higher priority (earlier in list) wins.
+Classes, in order: `|`, `/\`, `[]`, `{}`, `()`, `<>`. When two characters are from different classes, the one from the **later** class wins.
 ```
-Left: "/"    Right: "|"    Result: "|"  (| beats /)
-Left: "["    Right: "/"    Result: "/"  (/ beats [)
-Left: "{"    Right: "]"    Result: "]"  (] beats {)
-Left: "("    Right: "}"    Result: "}"  (} beats ()
+Left: "/"    Right: "|"    Result: "/"  (/ beats |)
+Left: "["    Right: "/"    Result: "["  ([ beats /)
+Left: "{"    Right: "]"    Result: "{"  ({ beats ])
+Left: "("    Right: "}"    Result: "("  (( beats })
 ```
 
 ### Rule 4: Opposite Pairs
@@ -158,7 +156,7 @@ Left: "$"    Right: "$"    Result: "$"  (if $ is hardblank)
 
 ### Universal Smushing
 Universal smushing only applies when smushing is enabled but **NO controlled rules are defined** (bits 0-5 all clear):
-- The later character (right) **overrides** the earlier character at overlapping positions
+- The later character **overrides** the earlier one at overlapping positions: the right one in left-to-right text, the left one in right-to-left text
 - Visible characters always override spaces and hardblanks
 - When controlled rules ARE defined but no rule matches at a position, fall back to **kerning** (no smush)
 
@@ -166,45 +164,13 @@ Universal smushing only applies when smushing is enabled but **NO controlled rul
 
 ## 6) Overlap Selection Algorithm
 
-For each glyph boundary, choose the **maximum** overlap where:
-- **With controlled rules**: Every overlapped column satisfies a defined rule
-- **With universal smushing**: Use universal override semantics
-- **When no rule matches**: Fall back to kerning distance
+For each new glyph, Figgo works out how far it can move into the line, row by row:
 
-### Step-by-Step Process
+1. Count the blanks between the last visible character of the line and the first visible character of the glyph. This is the kerning distance of the row.
+2. If the two characters that then touch can be smushed, by a controlled rule or by universal smushing, add one.
+3. The **smallest** result of all rows is the overlap for the whole glyph.
 
-```
-Glyph A (right edge)    Glyph B (left edge)
-      ...|                 |...
-      ...#                 #...
-      .../                 \\...
-```
-
-1. **Calculate maximum potential overlap** (limited by glyph widths)
-2. **For each overlap amount (max → 1)**:
-   - Check each overlapped column pair
-   - Verify ALL columns satisfy a rule (controlled or universal)
-   - If yes: use this overlap amount
-   - If no: try smaller overlap
-3. **If no valid overlap**: fall back to kerning distance
-
-### Example: Attempting 2-column overlap
-
-```
-Trying overlap=2:
-  Column 1: '|' + '|' → '|' (Rule 1: Equal) ✓
-  Column 2: '#' + '#' → '#' (Rule 1: Equal) ✓
-Result: Valid 2-column overlap
-
-Trying overlap=2:
-  Column 1: '/' + '\\' → '|' (Rule 5: Big-X) ✓
-  Column 2: ' ' + 'a' → 'a' (Universal) ✓
-Result: Valid 2-column overlap
-
-Trying overlap=2:
-  Column 1: 'a' + 'b' → ??? (No rule applies) ✗
-Result: Reduce to overlap=1 or kerning
-```
+So in each row at most one pair of visible characters merges. Nothing smushes if either glyph is less than two columns wide.
 
 ---
 
@@ -224,17 +190,9 @@ Result: Reduce to overlap=1 or kerning
 
 ## 9) Unknown Rune Handling
 
-When rendering text, runes are handled as follows:
+A rune that the font does not have is an error in the library, unless the caller gives a replacement with `WithUnknownRune(r rune)`. If the font does not have the replacement either, it is still an error.
 
-1. **If rune is in font's Glyphs map** → render normally
-2. **If rune is outside ASCII 32-126 or absent from font**:
-   * Replace with configured "unknown rune" replacement
-   * Default replacement is `'?'`
-   * Callers can override via `WithUnknownRune(r rune)` option
-   * CLI users can override via `-u, --unknown-rune <rune>` flag
-3. **If replacement rune is not in font**:
-   * Library: fall back to `'?'` if available, else return `ErrUnsupportedRune`
-   * CLI: warn and fall back to `'?'` if available, else exit with error
+The CLI replaces such runes with `?`. The flag `-u, --unknown-rune <rune>` sets another replacement.
 
 ### CLI Flag Formats
 
@@ -247,30 +205,32 @@ The `-u, --unknown-rune` flag accepts:
 
 ---
 
-## 10) Test Matrix (Minimum)
+## 10) Golden Tests
 
-* **Fonts:** `standard`, `slant`, `small`, `big`
-* **Layouts:** full‑width, kerning, smushing (rules on/off)
-* **Inputs:**
-
-  * `"Hello, World!"` — Basic test
-  * `"FIGgo 1.0"` — Mixed alphanumeric
-  * `"|/\\[]{}()<>"` — Rule trigger set
-  * `"The quick brown fox jumps over the lazy dog"` — Full alphabet
-  * Long ASCII line (> 120 chars) — Stress test
-  * `""` — Empty string (edge case)
-  * `" "` — Single space (edge case)
-  * `"a"` — Single character (edge case)
-  * `"   "` — Multiple spaces (edge case)
-  * `"$$$$"` — Consecutive hardblanks (edge case)
-  * `"\t\n\r"` — Control characters (edge case)
-  * Mixed case with symbols: `"!@#$%^&*()_+-=[]{}"` (edge case)
+* `testdata/goldens`: the fonts `standard`, `slant`, `small` and `big`, in four layouts (the font's own, full‑width, kerning, smushing), with the 12 samples in `cmd/generate-goldens`.
+* `testdata/goldens-compat`: three samples for each of 376 community fonts, in the font's own layout.
 
 ---
 
 ## 11) Known Deviations
 
-* *(None yet.)* Add entries here if the implementation intentionally diverges from FIGfont behavior; include rationale and tests.
+Fonts:
+
+* Code‑tagged characters are not read, so a font has at most the 102 required characters.
+* The vertical layout is read but not used, as in figlet.
+* A font file that is not valid UTF‑8 is read as CP437. In a Latin‑1 font, drawings with characters outside ASCII come out wrong.
+* `OldLayout` outside -1..63 is an error. figlet accepts it.
+* The header must start with `flf2a`. figlet accepts any character in place of the `a`.
+
+Text:
+
+* Text is UTF‑8. figlet reads single bytes, unless told otherwise with a control file.
+* Blank lines in the text are dropped. figlet prints them.
+* `\r`, `\v` and `\f` are ignored. figlet starts a new line.
+* DEL (127) is an unsupported rune. figlet ignores it.
+* For a character that the font does not have, figlet draws the font's "missing character" (code 0), or nothing. See section 9 for Figgo.
+
+Add an entry here when the implementation diverges from figlet.
 
 ---
 
@@ -278,12 +238,12 @@ The `-u, --unknown-rune` flag accepts:
 
 * Header parsing matches this page (unit tests included)
 * OldLayout → Layout normalization covered by tests (range validation, mode conversion)
-* FullLayout bit mapping and validation rules enforced (unit/property tests)
+* FullLayout bit mapping covered by tests
 * FullLayout presence tracking via field count implemented
 * Precedence rules tested (FullLayout overrides OldLayout when present)
 * Universal vs controlled smushing distinction tested
 * Controlled smushing precedence verified with targeted glyph‑pair tests
-* Goldens regenerated with `tools/generate_goldens.sh` and committed
+* Goldens regenerated with `go run ./cmd/generate-goldens` and committed
 * CI compares Figgo output byte‑for‑byte to goldens (fails on drift)
 * No hardblank leakage in final output; replacement verified
 * RTL (`PrintDirection=1`) behavior verified (font default + override)

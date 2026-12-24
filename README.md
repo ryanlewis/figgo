@@ -6,7 +6,7 @@ A high-performance Go library and CLI for rendering FIGlet-compatible ASCII art.
 
 ## Features
 
-- FIGfont v2 specification compliant
+- Reads FIGfont v2 fonts and renders them horizontally ([what is missing](docs/spec-compliance.md#11-known-deviations))
 - Correct layout handling (full-width, kerning, smushing)
 - All 6 horizontal controlled smushing rules + universal smushing
 - Thread-safe, immutable font API — safe for concurrent use
@@ -33,6 +33,8 @@ go install github.com/ryanlewis/figgo/cmd/figgo@latest
 ## Usage
 
 ### As a Library
+
+The library has no fonts of its own. Give it a `.flf` file, such as one from [fonts/](fonts).
 
 ```go
 package main
@@ -64,7 +66,7 @@ func main() {
 // Force a specific layout mode
 output, _ := figgo.Render("Hello", font, figgo.WithLayout(figgo.FitSmushing))
 
-// Set output width (default 80)
+// Set the output width (without it, lines wrap only at 10,000 columns)
 output, _ := figgo.Render("Hello", font, figgo.WithWidth(120))
 
 // Right-to-left rendering
@@ -89,8 +91,8 @@ font, err := figgo.ParseFont(reader)
 // Parse from byte slice
 font, err := figgo.ParseFontBytes(data)
 
-// Load from a directory by name
-font, err := figgo.LoadFontDir("/usr/share/figlet", "standard")
+// Load from a directory by file name
+font, err := figgo.LoadFontDir("fonts", "standard.flf")
 
 // Load from an fs.FS (e.g., embedded fonts)
 font, err := figgo.LoadFontFS(myFS, "fonts/standard.flf")
@@ -130,30 +132,48 @@ The disk cache serializes parsed fonts to `os.UserCacheDir()/figgo/fonts/` by de
 # Basic usage
 figgo "Hello, World!"
 
-# Specify a font
+# Use another built-in font: big, slant, small or standard (the default)
+figgo -f slant "Hello"
+
+# Use a font file, here one from this repository
 figgo -f fonts/slant.flf "Hello"
 
-# Set output width
+# Set the output width (default 80)
 figgo -w 120 "Hello, World!"
 
-# Force smushing layout
-figgo -s "Hello"
+# Use kerning or full width instead of the font's own layout
+figgo -k "Hello"
+figgo -W "Hello"
+```
 
-# Debug mode (JSON trace output)
-figgo --debug "Hello"
+### Debug Trace
+
+`--debug` writes a trace to stderr, one JSON object per line. `--debug-file` writes it to a file, and `--debug-pretty` makes it easier to read. Each of the three turns the trace on.
+
+```bash
+figgo --debug-file trace.jsonl "Hello, World!"
+
+# Count the smushing decisions by rule
+jq -r 'select(.event=="SmushDecision") | .data.rule' trace.jsonl | sort | uniq -c
+
+# Show where the hierarchy rule was used
+jq -c 'select(.event=="SmushDecision" and .data.rule=="hierarchy") | .data' trace.jsonl
+
+# Show how far each row of each glyph can move, before and after smushing
+jq -r 'select(.event=="SmushAmountRow") | .data | "glyph \(.glyph_idx) row \(.row): \(.amount_before) -> \(.amount_after)"' trace.jsonl
 ```
 
 ## Project Structure
 
 ```
 figgo.go              Main public API (LoadFont, Render, options)
-types.go              Core types (Font, Layout, Option)
+types.go              Font type, errors and render options
 layout.go             Layout bitmask definitions and fitting modes
 font_cache.go         In-memory LRU font cache
 disk_cache.go         On-disk binary font cache (opt-in)
-internal/parser/      FIGfont file parsing with lazy trim computation
+internal/parser/      FIGfont file parsing
 internal/renderer/    Rendering engine with smushing rules
-internal/debug/       Structured debug tracing (JSON Lines)
+internal/debug/       Debug trace (JSON Lines or text)
 cmd/figgo/            CLI application
 cmd/generate-goldens/ Golden test file generator
 ```
@@ -167,7 +187,7 @@ just test
 # Run linting
 just lint
 
-# Format code
+# Format code (needs goimports)
 just fmt
 
 # Build the binary

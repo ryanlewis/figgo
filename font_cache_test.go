@@ -47,13 +47,10 @@ func checkCacheInvariants(t *testing.T, c *FontCache) {
 func TestFontCacheLookupDuringRemoval(t *testing.T) {
 	tests := []struct {
 		name   string
-		remove func(*FontCache) // called with c.mu held
+		remove func(*FontCache)
 	}{
-		{"evict", func(c *FontCache) { c.evictLRU() }},
-		{"clear", func(c *FontCache) {
-			c.fonts = make(map[string]*cacheEntry)
-			c.lru = &lruList{}
-		}},
+		{"evict", func(c *FontCache) { c.put("newest", &Font{}) }},
+		{"clear", (*FontCache).Clear},
 	}
 
 	for _, tt := range tests {
@@ -71,10 +68,7 @@ func TestFontCacheLookupDuringRemoval(t *testing.T) {
 				}()
 				time.Sleep(100 * time.Microsecond) // let the lookup reach the lock
 				c.mu.Unlock()
-
-				c.mu.Lock()
 				tt.remove(c)
-				c.mu.Unlock()
 
 				if p := <-panicked; p != nil {
 					t.Errorf("lookup panicked: %v", p)

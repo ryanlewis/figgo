@@ -26,17 +26,18 @@ func TestRowsOutgrowBuffer(t *testing.T) {
 		name   string
 		a, b   []string
 		text   string
-		width  int
+		width  int // 0 leaves the width unset
 		dir    int
 		layout int
 		want   string
 	}{
 		{name: "uneven glyph", a: []string{"x", ys(10001)}, text: "a", width: 20000, want: "x\n" + ys(10001)},
-		{name: "uneven glyph, narrow", a: []string{"x", ys(10001)}, text: "a", width: 80},
-		{name: "uneven glyph, narrow RTL", a: []string{"x", ys(10001)}, text: "a", width: 80, dir: 1},
+		{name: "uneven glyph, narrow", a: []string{"x", ys(10001)}, text: "a", width: 80, want: "x\n" + ys(79)},
+		{name: "uneven glyph, narrow RTL", a: []string{"x", ys(10001)}, text: "a", width: 80, dir: 1, want: strings.Repeat(" ", 78) + "x\n" + ys(79)},
 		{name: "uneven line", a: []string{"x", ys(200)}, text: as, width: 20000, want: strings.Repeat("x", 60) + "\n" + ys(12000)},
-		{name: "uneven line, narrow", a: []string{"x", ys(200)}, text: as, width: 80},
-		{name: "uneven line, narrow RTL", a: []string{"x", ys(200)}, text: as, width: 80, dir: 1},
+		{name: "uneven line, no width", a: []string{"x", ys(200)}, text: as, want: strings.Repeat("x", 60) + "\n" + ys(12000)},
+		{name: "uneven line, narrow", a: []string{"x", ys(200)}, text: as, width: 80, want: strings.Repeat("x", 60) + "\n" + ys(79)},
+		{name: "uneven line, narrow RTL", a: []string{"x", ys(200)}, text: as, width: 80, dir: 1, want: strings.Repeat(" ", 19) + strings.Repeat("x", 60) + "\n" + ys(79)},
 		{name: "even line RTL", a: []string{ys(200)}, text: as, width: 12101, dir: 1, want: strings.Repeat(" ", 100) + ys(12000)},
 		{name: "oversized glyph", a: []string{ys(20000)}, text: "a", width: 15001, want: ys(15000)},
 		{name: "blank glyph RTL", a: []string{strings.Repeat(" ", 20000)}, text: "aa", width: 10001, dir: 1, layout: SMKern},

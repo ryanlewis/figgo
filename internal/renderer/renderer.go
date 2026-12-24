@@ -811,8 +811,13 @@ func (state *renderState) flushLine() {
 
 	// Process each row of the current line
 	for i := 0; i < state.charHeight; i++ {
-		// Extract only the actual content using row-specific length
+		// Extract only the actual content using row-specific length. Wrapping
+		// goes by row 0 alone, so another row may be longer than the width:
+		// as in figlet, it is cut there.
 		actualLine := state.outputLine[i][:state.rowLengths[i]]
+		if state.outputWidth > 1 && len(actualLine) > state.outlineLenLimit {
+			actualLine = actualLine[:state.outlineLenLimit]
+		}
 
 		// Process the line, replacing hardblanks and optionally trimming
 		lastNonSpace := len(actualLine) - 1

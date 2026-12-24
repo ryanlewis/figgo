@@ -3,6 +3,7 @@ package figgo
 import (
 	"archive/zip"
 	"bytes"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -204,8 +205,8 @@ func fuzzFont(header string, rows ...string) []byte {
 }
 
 // fuzzFontSeeds returns small fonts with the shapes that have caused trouble.
-func fuzzFontSeeds(f *testing.F) [][]byte {
-	f.Helper()
+func fuzzFontSeeds(tb testing.TB) [][]byte {
+	tb.Helper()
 	seeds := [][]byte{
 		fuzzFont("flf2a$ 1 1 10 -1 0", "C"),
 		fuzzFont("flf2a$ 3 2 10 15 1 0 143 0\ncomment", " C ", "|_/", "$$$"),
@@ -228,18 +229,19 @@ func fuzzFontSeeds(f *testing.F) [][]byte {
 	zw := zip.NewWriter(&archive)
 	w, err := zw.Create("font.flf")
 	if err != nil {
-		f.Fatal(err)
+		tb.Fatal(err)
 	}
 	if _, err := w.Write(seeds[0]); err != nil {
-		f.Fatal(err)
+		tb.Fatal(err)
 	}
 	if err := zw.Close(); err != nil {
-		f.Fatal(err)
+		tb.Fatal(err)
 	}
 	return append(seeds, archive.Bytes())
 }
 
-// FuzzParseFontBytes parses arbitrary bytes and renders with the result.
+// FuzzParseFontBytes parses arbitrary bytes and renders with the result, which
+// the disk cache must also accept.
 func FuzzParseFontBytes(f *testing.F) {
 	for i, data := range fuzzFontSeeds(f) {
 		f.Add(data, "ab c  d\nW", uint8(0), i%2 == 0, int16(20))
@@ -260,6 +262,11 @@ func FuzzParseFontBytes(f *testing.F) {
 		}
 		if err != nil {
 			return
+		}
+		if entry, err := encodeFont(font); err != nil {
+			t.Errorf("encodeFont: %v", err)
+		} else if _, err := decodeFont(entry); err != nil {
+			t.Errorf("the disk cache rejects a font that parses: %v", err)
 		}
 
 		c := fuzzRender{font: font, text: text, layout: layout, rtl: rtl, width: width}
@@ -339,6 +346,19 @@ func FuzzDecodeFont(f *testing.F) {
 		f.Add(entry, "ab c\nW", uint8(0), false, int16(20))
 		f.Add(entry[:len(entry)/2], "ab", uint8(0x80), true, int16(0))
 	}
+	// Heights that do not match the glyphs, which used to crash the renderer.
+	for _, font := range []*Font{
+		{Height: -1},
+		{Height: math.MaxInt},
+		{glyphs: map[rune][]string{'a': {}}},
+		{Height: 3, glyphs: map[rune][]string{'a': {"x"}}},
+	} {
+		entry, err := encodeFont(font)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(entry, "a", uint8(0), false, int16(0))
+	}
 
 	f.Fuzz(func(t *testing.T, data []byte, text string, layout uint8, rtl bool, width int16) {
 		if len(data) > fuzzMaxData || len(text) > fuzzMaxText {
@@ -356,18 +376,19 @@ func FuzzDecodeFont(f *testing.F) {
 		}
 
 		// Check this before rendering, which reserves memory for every row.
-		rows := 0
-		for _, glyph := range font.glyphs {
-			rows = max(rows, len(glyph))
-		}
-		if font.Height > rows {
-			t.Fatalf("decoded a font of height %d whose tallest glyph has %d rows", font.Height, rows)
+		for r, glyph := range font.glyphs {
+			if len(glyph) != font.Height {
+				t.Fatalf("decoded a font of height %d whose glyph %q has %d rows", font.Height, r, len(glyph))
+			}
 		}
 
 		c := fuzzRender{font: font, text: text, layout: layout, rtl: rtl, width: width}
 		if c.work() > fuzzMaxWork {
 			t.Skip("too much work")
 		}
-		_, _ = checkRender(t, c, WithUnknownRune('?'))
+		out, _ := checkRender(t, c, WithUnknownRune('?'))
+		if evenRows(font) && !hasNUL(font) {
+			checkLines(t, c, out)
+		}
 	})
 }

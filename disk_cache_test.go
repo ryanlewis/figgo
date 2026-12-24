@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/gob"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 )
@@ -97,6 +99,15 @@ func TestEncodeDecodeFullLayout(t *testing.T) {
 	}
 }
 
+// cacheLoaders returns the two ways to load a font through a cache, given its
+// bytes and, when called, the path of a file that holds them.
+func cacheLoaders(data []byte) map[string]func(c *FontCache, path string) (*Font, error) {
+	return map[string]func(c *FontCache, path string) (*Font, error){
+		"LoadFont":  func(c *FontCache, path string) (*Font, error) { return c.LoadFont(path) },
+		"ParseFont": func(c *FontCache, _ string) (*Font, error) { return c.ParseFont(data) },
+	}
+}
+
 // An entry written before Full_Layout was stored must be replaced, not used:
 // it would smush the font by the wrong rules.
 func TestDiskCacheReplacesVersion1(t *testing.T) {
@@ -133,11 +144,7 @@ func TestDiskCacheReplacesVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	loaders := map[string]func(c *FontCache, path string) (*Font, error){
-		"LoadFont":  func(c *FontCache, path string) (*Font, error) { return c.LoadFont(path) },
-		"ParseFont": func(c *FontCache, _ string) (*Font, error) { return c.ParseFont(data) },
-	}
-	for name, load := range loaders {
+	for name, load := range cacheLoaders(data) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "font.flf")
@@ -197,6 +204,155 @@ func TestDecodeInvalidData(t *testing.T) {
 				t.Error("expected error, got nil")
 			}
 		})
+	}
+}
+
+// damagedFontData is the font that damagedFonts damages. Its text needs the
+// hardblank, the smushing rules and the space glyph to come out right.
+var damagedFontData = fuzzFont("flf2a$ 2 1 10 1 0 0 129 0", " C$", "|_C")
+
+const damagedFontText = "ab a"
+
+// damagedFonts each break one thing in a way the parser never does. Every one of
+// them made Render panic, fail, or draw something else.
+var damagedFonts = map[string]func(f *Font){
+	"height negative": func(f *Font) { f.Height = -1 },
+	"height zero": func(f *Font) {
+		f.Height = 0
+		for r := range f.glyphs {
+			f.glyphs[r] = nil
+		}
+	},
+	"height huge":               func(f *Font) { f.Height = math.MaxInt },
+	"height above the rows":     func(f *Font) { f.Height = 3 },
+	"glyph short of a row":      func(f *Font) { f.glyphs['a'] = f.glyphs['a'][:1] },
+	"glyph row not UTF-8":       func(f *Font) { f.glyphs['a'][0] = " \xe1$" },
+	"glyph row with a newline":  func(f *Font) { f.glyphs['a'][0] = " \n$" },
+	"no glyphs":                 func(f *Font) { f.glyphs = nil },
+	"no space glyph":            func(f *Font) { delete(f.glyphs, ' ') },
+	"direction out of range":    func(f *Font) { f.PrintDirection = 2 },
+	"hardblank lost":            func(f *Font) { f.Hardblank = 0 },
+	"hardblank a space":         func(f *Font) { f.Hardblank = ' ' },
+	"hardblank not a character": func(f *Font) { f.Hardblank = -1 },
+	"layout conflicting":        func(f *Font) { f.Layout = FitKerning | FitSmushing },
+	"layout not the header's":   func(f *Font) { f.Layout = FitFullWidth },
+}
+
+// damagedEntry returns the disk cache entry for damagedFontData after damage.
+func damagedEntry(t *testing.T, damage func(f *Font)) []byte {
+	t.Helper()
+	font, err := ParseFontBytes(damagedFontData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damage(font)
+	entry, err := encodeFont(font)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry
+}
+
+func TestDecodeDamagedFont(t *testing.T) {
+	for name, damage := range damagedFonts {
+		t.Run(name, func(t *testing.T) {
+			if font, err := decodeFont(damagedEntry(t, damage)); err == nil {
+				t.Errorf("decoded %+v, want an error", font)
+			}
+		})
+	}
+}
+
+// A damaged entry must not reach the caller: the font is parsed again, and the
+// entry is replaced so that the next start finds a good one.
+func TestDiskCacheReplacesDamagedEntry(t *testing.T) {
+	font, err := ParseFontBytes(damagedFontData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Render(damagedFontText, font)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for loader, load := range cacheLoaders(damagedFontData) {
+		for name, damage := range damagedFonts {
+			t.Run(loader+"/"+name, func(t *testing.T) {
+				dir := t.TempDir()
+				path := filepath.Join(dir, "font.flf")
+				if err := os.WriteFile(path, damagedFontData, 0o600); err != nil {
+					t.Fatal(err)
+				}
+
+				// A new cache on the same directory stands for a new start. The
+				// first writes the entry, which is then damaged. The second must
+				// replace it, and the third must find the replacement.
+				gobPath := filepath.Join(dir, contentHash(damagedFontData)+".gob")
+				for start, wantHits := range []uint64{0, 0, 1} {
+					cache := NewFontCache(5, WithDiskCache(DiskCacheConfig{Dir: dir}))
+					got, err := load(cache, path)
+					if err != nil {
+						t.Fatalf("start %d: %v", start, err)
+					}
+					if hits := cache.Stats().Hits; hits != wantHits {
+						t.Errorf("start %d: %d cache hits, want %d", start, hits, wantHits)
+					}
+					out, err := Render(damagedFontText, got)
+					if err != nil || out != want {
+						t.Errorf("start %d: got %q, error %v; want %q", start, out, err, want)
+					}
+
+					if start == 0 {
+						if err := os.WriteFile(gobPath, damagedEntry(t, damage), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// Every font the parser accepts must survive the cache. One that did not would be
+// parsed again on every load.
+func TestDecodeAcceptsParsedFonts(t *testing.T) {
+	fonts := fuzzFontSeeds(t)
+	for _, name := range []string{"standard", "slant", "small", "big"} {
+		data, err := os.ReadFile("fonts/" + name + ".flf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fonts = append(fonts, data)
+	}
+	// Only the required space glyph, a header at odds with itself, and values
+	// that the parser takes as they are.
+	fonts = append(fonts,
+		[]byte("flf2a$ 1 1 1 -1 0\n@\n"),
+		fuzzFont("flf2a$ 1 9 1 -1 0 1 -2 -5", "C"),
+		fuzzFont("flf2a\t 1 -4 1 63 0 x y z", "C\r\x00"),
+		fuzzFont("flf2a\uFFFD 1 1 1 0 0", "\uFFFD"),
+	)
+
+	parsed := 0
+	for i, data := range fonts {
+		font, err := ParseFontBytes(data)
+		if err != nil {
+			continue
+		}
+		parsed++
+		entry, err := encodeFont(font)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := decodeFont(entry)
+		if err != nil {
+			t.Errorf("font %d: %v", i, err)
+		} else if !reflect.DeepEqual(got, font) {
+			t.Errorf("font %d changed: got %+v, want %+v", i, got, font)
+		}
+	}
+	if want := len(fonts) - 2; parsed != want {
+		t.Errorf("%d fonts parsed, want %d: all but the two with huge header counts", parsed, want)
 	}
 }
 

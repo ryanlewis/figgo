@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"slices"
@@ -340,9 +341,10 @@ func (state *renderState) writeOutput(w io.Writer, text string, startTime time.T
 		if state.outputBuffer[len(state.outputBuffer)-1] == '\n' {
 			state.outputBuffer = state.outputBuffer[:len(state.outputBuffer)-1]
 		}
-		bytesWritten := len(state.outputBuffer)
 		_, err := w.Write(state.outputBuffer)
-		state.emitRenderEnd(text, startTime, strings.Count(string(state.outputBuffer), "\n")+1, bytesWritten)
+		if state.debug != nil {
+			state.emitRenderEnd(text, startTime, bytes.Count(state.outputBuffer, []byte{'\n'})+1, len(state.outputBuffer))
+		}
 		return err
 	}
 
@@ -370,15 +372,7 @@ func (state *renderState) emitRenderEnd(text string, startTime time.Time, totalL
 // It returns the rendered text as a string.
 func Render(text string, font *parser.Font, opts *Options) (string, error) {
 	var sb strings.Builder
-	// Pre-size the builder for efficiency
-	if font != nil {
-		// Estimate: ~10 chars per input char * height
-		estimatedSize := len(text) * 10 * font.Height
-		if estimatedSize > 0 && estimatedSize < 1<<20 { // Cap at 1MB
-			sb.Grow(estimatedSize)
-		}
-	}
-
+	// RenderTo writes once, so the builder allocates exactly what it needs
 	err := RenderTo(&sb, text, font, opts)
 	if err != nil {
 		return "", err
@@ -491,7 +485,7 @@ func oldLayoutToSmushMode(oldLayout int) int {
 // - outlineLen: Total length of output line so far
 // - rowLengths: Actual content length per row (for trimming)
 //
-// The function uses pooled buffers for rune conversion to minimize allocations.
+// The function reuses one buffer for rune conversion to minimize allocations.
 func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 	if len(glyph) != state.charHeight {
 		return false
@@ -521,13 +515,8 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 		return false
 	}
 
-	// Get pooled buffer for rune conversion
-	runeBuffer := acquireRuneSlice()
-	defer releaseRuneSlice(runeBuffer)
-
 	for row := 0; row < state.charHeight; row++ {
-		runeBuffer = runeBufferFromString(runeBuffer, glyph[row])
-		rowRunes := runeBuffer
+		rowRunes := state.decodeRow(glyph[row])
 
 		if state.right2left != 0 {
 			state.addCharRowRTL(row, rowRunes, smushAmt)
@@ -684,15 +673,6 @@ func (state *renderState) flushLine() {
 		copy(rowLengthsBefore, state.rowLengths[:limit])
 	}
 
-	// Get buffer from pool for UTF-8 encoding
-	buf := acquireWriteBuffer()
-	defer releaseWriteBuffer(buf)
-
-	// Ensure buffer has reasonable capacity
-	if cap(buf) < 256 {
-		buf = make([]byte, 0, 256)
-	}
-
 	// Right-justify for RTL fonts, each row by its own length (matches figlet
 	// behavior). Use outlineLenLimit (width-1) as the target width because
 	// figlet pads to outputwidth then trims trailing spaces, netting width-1.
@@ -733,18 +713,14 @@ func (state *renderState) flushLine() {
 		state.appendPadding(paddedWidth-len(actualLine), lastNonSpace < 0)
 
 		// Write runes to buffer, replacing hardblanks
-		buf = buf[:0] // Reset buffer
 		for j := 0; j <= lastNonSpace; j++ {
 			r := actualLine[j]
 			if r == state.hardblank || r == 0 { // a font file can hold a NUL
 				r = ' '
 			}
 			// Append rune to buffer
-			buf = utf8.AppendRune(buf, r)
+			state.outputBuffer = utf8.AppendRune(state.outputBuffer, r)
 		}
-
-		// Append to output buffer
-		state.outputBuffer = append(state.outputBuffer, buf...)
 
 		// Add newline after each row
 		state.outputBuffer = append(state.outputBuffer, '\n')

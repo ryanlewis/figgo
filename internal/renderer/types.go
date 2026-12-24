@@ -62,6 +62,7 @@ type renderState struct {
 	rowLengths  []int    // Length of each row
 	currentChar []string // Current character being processed
 	inputBuffer []rune   // Buffer holding input characters for current line
+	glyphRow    []rune   // Scratch buffer of decodeRow
 
 	// String builder for accumulated output
 	outputBuffer []byte // Accumulated output from completed lines

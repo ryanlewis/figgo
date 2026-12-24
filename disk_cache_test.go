@@ -1,6 +1,9 @@
 package figgo
 
 import (
+	"bytes"
+	"encoding/binary"
+	"encoding/gob"
 	"os"
 	"path/filepath"
 	"sync"
@@ -69,6 +72,110 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	}
 	if origOut != decodedOut {
 		t.Errorf("Render output mismatch:\noriginal:\n%s\ndecoded:\n%s", origOut, decodedOut)
+	}
+}
+
+func TestEncodeDecodeFullLayout(t *testing.T) {
+	// A Full_Layout of 0 means full width, so it must not read as absent.
+	for _, header := range []string{"", "0", "79"} {
+		original := smushFont(t, 15, header)
+		data, err := encodeFont(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := decodeFont(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if original.fullLayoutSet != (header != "") {
+			t.Errorf("Full_Layout %q: parsed as set %v", header, original.fullLayoutSet)
+		}
+		if decoded.fullLayout != original.fullLayout || decoded.fullLayoutSet != original.fullLayoutSet {
+			t.Errorf("Full_Layout %q: got %d (set %v), want %d (set %v)", header,
+				decoded.fullLayout, decoded.fullLayoutSet, original.fullLayout, original.fullLayoutSet)
+		}
+	}
+}
+
+// An entry written before Full_Layout was stored must be replaced, not used:
+// it would smush the font by the wrong rules.
+func TestDiskCacheReplacesVersion1(t *testing.T) {
+	type version1Entry struct {
+		Glyphs         map[rune][]string
+		Name           string
+		Layout         uint32
+		Hardblank      rune
+		Height         int
+		Baseline       int
+		MaxLen         int
+		OldLayout      int
+		PrintDirection int
+		CommentLines   int
+	}
+
+	data := smushFontFile(0, "79")
+	hash := contentHash(data)
+	font, err := ParseFontBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Render("abcdefgh", font, WithLayout(FitSmushing))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old := bytes.NewBuffer(append(diskCacheMagic[:], 1, 0))
+	err = gob.NewEncoder(old).Encode(version1Entry{
+		Glyphs: font.glyphs, Name: "old", Layout: uint32(font.Layout), Hardblank: font.Hardblank,
+		Height: font.Height, Baseline: font.Baseline, MaxLen: font.MaxLen, OldLayout: font.OldLayout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loaders := map[string]func(c *FontCache, path string) (*Font, error){
+		"LoadFont":  func(c *FontCache, path string) (*Font, error) { return c.LoadFont(path) },
+		"ParseFont": func(c *FontCache, _ string) (*Font, error) { return c.ParseFont(data) },
+	}
+	for name, load := range loaders {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "font.flf")
+			gobPath := filepath.Join(dir, hash+".gob")
+			for file, content := range map[string][]byte{
+				path:                            data,
+				gobPath:                         old.Bytes(),
+				filepath.Join(dir, "meta.json"): []byte(`{"version":1,"entries":[{"hash":"` + hash + `"}]}`),
+			} {
+				if err := os.WriteFile(file, content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// The second cache reads what the first one wrote.
+			for _, source := range []string{"version 1 entry", "rebuilt entry"} {
+				cache := NewFontCache(0, WithDiskCache(DiskCacheConfig{Dir: dir}))
+				got, err := load(cache, path)
+				if err != nil {
+					t.Fatalf("%s: %v", source, err)
+				}
+				out, err := Render("abcdefgh", got, WithLayout(FitSmushing))
+				if err != nil || out != want {
+					t.Errorf("%s: got %q, error %v; want %q", source, out, err, want)
+				}
+
+				entry, err := os.ReadFile(gobPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if version := binary.LittleEndian.Uint16(entry[6:]); version != 2 {
+					t.Errorf("%s: version %d on disk afterwards, want 2", source, version)
+				}
+			}
+			if newDiskCache(DiskCacheConfig{Dir: dir}).get(hash) == nil {
+				t.Error("the rebuilt entry does not load")
+			}
+		})
 	}
 }
 

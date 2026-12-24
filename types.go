@@ -38,6 +38,11 @@ type Font struct {
 	// OldLayout is the old layout value for backward compatibility (-1 if not present)
 	OldLayout int
 
+	// fullLayout is the Full_Layout value from the font header, meaningful only
+	// if fullLayoutSet: the header may leave it out
+	fullLayout    int
+	fullLayoutSet bool
+
 	// PrintDirection specifies the print direction (0=LTR, 1=RTL)
 	PrintDirection int
 

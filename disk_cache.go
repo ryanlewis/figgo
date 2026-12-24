@@ -13,7 +13,9 @@ import (
 
 var diskCacheMagic = [6]byte{'F', 'I', 'G', 'G', 'O', 0}
 
-const diskCacheVersion uint16 = 1
+// diskCacheVersion must change with the fields of fontGobEntry. Entries of any
+// other version are dropped and their fonts parsed again.
+const diskCacheVersion uint16 = 2
 const diskCacheHeaderSize = 8 // 6-byte magic + 2-byte version
 
 // DiskCacheConfig configures the on-disk font cache.
@@ -53,6 +55,8 @@ type fontGobEntry struct {
 	Baseline       int
 	MaxLen         int
 	OldLayout      int
+	FullLayout     int
+	FullLayoutSet  bool
 	PrintDirection int
 	CommentLines   int
 }
@@ -67,6 +71,8 @@ func fontToGobEntry(f *Font) fontGobEntry {
 		Baseline:       f.Baseline,
 		MaxLen:         f.MaxLen,
 		OldLayout:      f.OldLayout,
+		FullLayout:     f.fullLayout,
+		FullLayoutSet:  f.fullLayoutSet,
 		PrintDirection: f.PrintDirection,
 		CommentLines:   f.CommentLines,
 	}
@@ -83,6 +89,8 @@ func gobEntryToFont(e *fontGobEntry) *Font {
 		Baseline:       e.Baseline,
 		MaxLen:         e.MaxLen,
 		OldLayout:      e.OldLayout,
+		fullLayout:     e.FullLayout,
+		fullLayoutSet:  e.FullLayoutSet,
 		PrintDirection: e.PrintDirection,
 		CommentLines:   e.CommentLines,
 	}

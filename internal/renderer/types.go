@@ -79,6 +79,7 @@ type renderState struct {
 	inputCount        int // Count of characters in input buffer
 	textLen           int // Length of the input text, for sizing rows
 	lineRunes         int // Total size of the outputLine rows
+	lineBudget        int // Most that lineRunes may reach; maxLineRunes except in tests
 	wordbreakmode     int // State machine for line breaking
 
 	// rune field (4 bytes)
@@ -91,6 +92,6 @@ type renderState struct {
 	// Debug session for tracing
 	debug *debug.Session
 
-	// err stops the render; set when a line passes maxLineRunes
+	// err stops the render; set when a line passes lineBudget
 	err error
 }

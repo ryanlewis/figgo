@@ -34,6 +34,7 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		debug:                &debug.Session{},
 		textLen:              9,
 		lineRunes:            8,
+		lineBudget:           1,
 		err:                  ErrLineTooLarge,
 	}
 
@@ -50,6 +51,7 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		charHeight:      4,
 		hardblank:       '$',
 		outlineLenLimit: defaultOutlineLimit,
+		lineBudget:      maxLineRunes,
 		textLen:         2,
 		lineRunes:       6, // the row kept above
 	}

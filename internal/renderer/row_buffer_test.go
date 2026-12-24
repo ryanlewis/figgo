@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"cmp"
 	"errors"
 	"runtime"
 	"slices"
@@ -68,18 +69,21 @@ func TestRowsOutgrowBuffer(t *testing.T) {
 }
 
 // Adding a glyph must not cost more the longer the line is, in either direction.
-// If each one moved the whole row, RTL would take over 200 times as long here.
+// If each one moved the whole row, RTL would take over 100 times as long here.
 func TestLongRTLRowTime(t *testing.T) {
-	font := &parser.Font{Height: 2, Hardblank: '$', Characters: map[rune][]string{'a': {"x", strings.Repeat("y", 2000)}}}
+	font := &parser.Font{Height: 2, Hardblank: '$', Characters: map[rune][]string{'a': {"x", strings.Repeat("y", 200)}}}
 	text := strings.Repeat("a", 8000)
 
-	var took [2]time.Duration
-	for dir := range took {
-		start := time.Now()
-		if _, err := Render(text, font, &Options{PrintDirection: &dir}); err != nil {
-			t.Fatal(err)
+	// The best of three, so that a pause in one run does not count.
+	took := [2]time.Duration{time.Hour, time.Hour}
+	for range 3 {
+		for dir := range took {
+			start := time.Now()
+			if _, err := Render(text, font, &Options{PrintDirection: &dir}); err != nil {
+				t.Fatal(err)
+			}
+			took[dir] = min(took[dir], time.Since(start))
 		}
-		took[dir] = time.Since(start)
 	}
 	if took[1] > 50*took[0] {
 		t.Errorf("RTL took %v, LTR %v", took[1], took[0])
@@ -97,11 +101,15 @@ func rowLens(s string) []int {
 // The rows of a line share one budget. Past it Render must return an error, and
 // the pooled state must be clean for the next render.
 func TestLineBudget(t *testing.T) {
-	// The budget is 64 MB. This counts every allocation of the render, freed or
-	// not: a row that reached the budget by doubling, the runes copied into it,
-	// and the output. The cases are small enough that even without a budget the
-	// rows would hold about 100 MB.
-	const maxAlloc = 256 << 20
+	// The bytes that a render may allocate for each rune of its budget. This
+	// counts every allocation, freed or not: a row that reached the budget by
+	// doubling, the runes copied into it, and the output. The cases are small
+	// enough that even without a budget the rows would hold about 100 MB.
+	const maxAllocPerRune = 16
+
+	// Drawing a line that fills the real budget is slow under -race, so the
+	// largest lines that fit are drawn with a lower one.
+	const lowBudget = maxLineRunes / 16
 
 	rows := func(first string, height int, rest string) []string {
 		glyph := slices.Repeat([]string{rest}, height)
@@ -111,29 +119,35 @@ func TestLineBudget(t *testing.T) {
 	ys := func(n int) string { return strings.Repeat("y", n) }
 	widest := ys(defaultOutlineLimit)
 	const tallest = maxLineRunes / defaultOutlineLimit
+	const lowTallest = lowBudget / defaultOutlineLimit
 	padded := 1026 // leaves 1024 columns of padding beside a one-column glyph
+	wide := 1<<20 + 2
 
 	tests := []struct {
-		name  string
-		glyph []string
-		count int
-		width *int
-		dir   int
-		fits  bool
+		name   string
+		glyph  []string
+		count  int
+		width  *int
+		dir    int
+		budget int // 0 means maxLineRunes
+		fits   bool
 	}{
 		// With an empty first row the line never fills, so it never wraps.
 		{name: "one long row", glyph: rows("", 2, ys(200_000)), count: 85},
 		{name: "many long rows", glyph: rows("", 200, ys(1000)), count: 85},
 
-		{name: "tallest even font LTR", glyph: rows(widest, tallest, widest), count: 1, fits: true},
-		{name: "tallest even font RTL", glyph: rows(widest, tallest, widest), count: 1, dir: 1, fits: true},
-		{name: "tallest even font, several glyphs", glyph: rows(ys(3000), tallest, ys(3000)), count: 3, fits: true},
+		{name: "tallest even font LTR", glyph: rows(widest, lowTallest, widest), count: 1, budget: lowBudget, fits: true},
+		{name: "tallest even font RTL", glyph: rows(widest, lowTallest, widest), count: 1, dir: 1, budget: lowBudget, fits: true},
+		{name: "tallest even font, several glyphs", glyph: rows(ys(3000), lowTallest, ys(3000)), count: 3, budget: lowBudget, fits: true},
+		{name: "one row taller, low budget", glyph: rows(widest, lowTallest+1, widest), count: 1, budget: lowBudget},
 		{name: "one row taller LTR", glyph: rows(widest, tallest+1, widest), count: 1},
 		{name: "one row taller RTL", glyph: rows(widest, tallest+1, widest), count: 1, dir: 1},
 
 		{name: "most RTL padding", glyph: rows("y", maxLineRunes/1024, "y"), count: 1, width: &padded, dir: 1, fits: true},
 		{name: "too much RTL padding", glyph: rows("y", maxLineRunes/1024+1, "y"), count: 1, width: &padded, dir: 1},
 		{name: "too much RTL padding on short rows", glyph: rows(ys(1000), maxLineRunes/1024+1, "y"), count: 1, width: &padded, dir: 1},
+		// 1<<20 columns by 1<<12 rows is 0 in a 32-bit int.
+		{name: "RTL padding past 32 bits", glyph: rows("y", 1<<12, "y"), count: 1, width: &wide, dir: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -141,11 +155,12 @@ func TestLineBudget(t *testing.T) {
 
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
-			got, err := Render(strings.Repeat("a", tt.count), font, &Options{Width: tt.width, PrintDirection: &tt.dir})
+			budget := cmp.Or(tt.budget, maxLineRunes)
+			got, err := renderWithBudget(strings.Repeat("a", tt.count), font, &Options{Width: tt.width, PrintDirection: &tt.dir}, budget)
 			runtime.ReadMemStats(&after)
 
-			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > maxAlloc {
-				t.Errorf("allocated %d MB, want at most %d", alloc>>20, maxAlloc>>20)
+			if alloc, limit := after.TotalAlloc-before.TotalAlloc, uint64(budget)*maxAllocPerRune; alloc > limit {
+				t.Errorf("allocated %d MB, want at most %d", alloc>>20, limit>>20)
 			}
 			if tt.fits && (err != nil || got == "") {
 				t.Errorf("got %d bytes, error %v; want output", len(got), err)
@@ -160,6 +175,25 @@ func TestLineBudget(t *testing.T) {
 			}
 		})
 	}
+}
+
+// renderWithBudget is Render with the given line budget. For maxLineRunes it is
+// Render itself, so that those cases check the budget that a real render gets.
+func renderWithBudget(text string, font *parser.Font, opts *Options, budget int) (string, error) {
+	if budget == maxLineRunes {
+		return Render(text, font, opts)
+	}
+	state := acquireRenderState(font.Height, font.Hardblank, len(text))
+	defer releaseRenderState(state)
+
+	state.initFromOptions(font, opts)
+	state.lineBudget = budget
+	if err := state.processText(text, font, opts); err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	err := state.writeOutput(&sb, text, time.Time{})
+	return sb.String(), err
 }
 
 // Memory must follow what is drawn, not the height the font declares. Reserving

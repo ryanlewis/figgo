@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ryanlewis/figgo/internal/debug"
 	"github.com/ryanlewis/figgo/internal/parser"
 )
 
@@ -210,6 +211,57 @@ func TestRenderToWriteError(t *testing.T) {
 	}
 }
 
+// limitWriter takes at most limit bytes and returns err.
+type limitWriter struct {
+	limit int
+	err   error
+}
+
+func (w limitWriter) Write(p []byte) (int, error) {
+	return min(len(p), w.limit), w.err
+}
+
+// An incomplete write is an error, as in io.Copy, and the End event tells how
+// much the writer took.
+func TestRenderToIncompleteWrite(t *testing.T) {
+	debug.SetEnabled(true)
+	t.Cleanup(func() { debug.SetEnabled(false) })
+
+	font := &parser.Font{Height: 2, Characters: map[rune][]string{'A': {"AAAA", "AAAA"}}}
+	const size = len("AAAA\nAAAA")
+	errWrite := errors.New("write failed")
+
+	tests := []struct {
+		name        string
+		writer      limitWriter
+		wantErr     error
+		wantWritten int
+	}{
+		{"complete", limitWriter{size, nil}, nil, size},
+		{"one byte short", limitWriter{size - 1, nil}, io.ErrShortWrite, size - 1},
+		{"nothing taken", limitWriter{0, nil}, io.ErrShortWrite, 0},
+		{"error after some bytes", limitWriter{5, errWrite}, errWrite, 5},
+		{"error after all bytes", limitWriter{size, errWrite}, errWrite, size},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := RenderTo(tt.writer, "A", font, nil); !errors.Is(err, tt.wantErr) {
+				t.Errorf("without tracing: got error %v, want %v", err, tt.wantErr)
+			}
+
+			sink := &eventSink{}
+			err := RenderTo(tt.writer, "A", font, &Options{Debug: debug.NewSession(sink)})
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("got error %v, want %v", err, tt.wantErr)
+			}
+			end, ok := sink.events[len(sink.events)-1].Data.(debug.RenderEndData)
+			if !ok || end.BytesWritten != tt.wantWritten || end.TotalLines != 2 {
+				t.Errorf("last event %+v, want an End event with 2 lines and %d bytes", end, tt.wantWritten)
+			}
+		})
+	}
+}
+
 func TestRenderToLargeOutput(t *testing.T) {
 	// Test that the buffer flushing works correctly for large outputs
 	font := &parser.Font{
@@ -266,5 +318,41 @@ func TestRenderToUTF8(t *testing.T) {
 	// Verify the byte count is correct for UTF-8
 	if gotLen := len(got); gotLen != len(want) {
 		t.Errorf("RenderTo() byte length = %d, want %d", gotLen, len(want))
+	}
+}
+
+// Hardblanks and NULs print as spaces, so trimming must remove them as well.
+func TestRenderToTrimsHardblanks(t *testing.T) {
+	font := &parser.Font{
+		Height:    5,
+		Hardblank: '$',
+		Characters: map[rune][]string{
+			'a': {"$a$ ", "a \x00$", "$$$$", "\x00  \x00", "a$b "},
+		},
+	}
+	width := 7
+	ltr, rtl := 0, 1
+
+	tests := []struct {
+		name      string
+		direction *int
+		trim      bool
+		want      string
+	}{
+		{"left to right", &ltr, false, " a  \na   \n    \n    \na b "},
+		{"left to right, trimmed", &ltr, true, " a\na\n\n\na b"},
+		{"right to left", &rtl, false, "   a  \n  a   \n      \n      \n  a b "},
+		{"right to left, trimmed", &rtl, true, "   a\n  a\n\n\n  a b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render("a", font, &Options{PrintDirection: tt.direction, Width: &width, TrimWhitespace: tt.trim})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

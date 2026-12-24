@@ -124,7 +124,7 @@ func (state *renderState) processText(text string, font *parser.Font, opts *Opti
 		state.emitSplit("end", 0, state.inputCount)
 		state.flushLine()
 	}
-	return nil
+	return state.err
 }
 
 // handleNewline processes a newline character in the input.
@@ -547,6 +547,9 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 		} else {
 			state.addCharRowLTR(row, rowRunes, smushAmt)
 		}
+		if state.err != nil {
+			break
+		}
 	}
 
 	state.outlineLen = state.rowLengths[0]
@@ -828,6 +831,12 @@ func (state *renderState) flushLine() {
 		padding = state.outlineLenLimit - state.outlineLen
 		if padding < 0 {
 			padding = 0
+		}
+		// The padding is not in the row buffers, but it is as much a part of
+		// the line as they are.
+		if padding*state.charHeight > maxLineRunes {
+			state.failLineTooLarge()
+			return
 		}
 	}
 

@@ -11,10 +11,11 @@ const (
 	defaultOutlineLimit = 10000
 	defaultMaxHeight    = 20 // Most fonts are under 20 lines tall
 
-	// maxRowRunes is the longest row a render may build. Lines wrap on the
-	// width of row 0 alone, so nothing else stops the other rows of an uneven
-	// font from growing with the text.
-	maxRowRunes = 10 * defaultOutlineLimit
+	// maxLineRunes is the most a render may hold for the line it is building,
+	// over all rows together (64 MB). Lines wrap on the width of row 0 alone,
+	// so nothing else stops the other rows from growing with the text, and a
+	// font can declare any height.
+	maxLineRunes = 1 << 24
 
 	// maxReservedRunes bounds, over all rows together, what a render reserves
 	// ahead of drawing and what the pool keeps afterwards. Without it, both
@@ -138,21 +139,23 @@ func (state *renderState) reset(height int, hardblank rune, textLen int) {
 
 	for i := 0; i < height; i++ {
 		clear(state.outputLine[i])
+		state.lineRunes += len(state.outputLine[i])
 		state.rowLengths[i] = 0
 	}
 }
 
 // growRow makes room for n runes in a row, keeping what the row holds. Rows
 // grow only when written to, so memory follows the output and not the height
-// or width the font declares. If n is over maxRowRunes it sets state.err and
-// returns false, and the caller must not write.
+// or width the font declares. If the rows would pass maxLineRunes together it
+// sets state.err and returns false, and the caller must not write.
 func (state *renderState) growRow(row, n int) bool {
 	line := state.outputLine[row]
 	if n <= len(line) {
 		return true
 	}
-	if n > maxRowRunes {
-		state.err = fmt.Errorf("%w: row %d would be %d characters long, limit %d", ErrRowTooLong, row, n, maxRowRunes)
+	room := maxLineRunes - (state.lineRunes - len(line))
+	if n > room {
+		state.failLineTooLarge()
 		return false
 	}
 
@@ -166,10 +169,23 @@ func (state *renderState) growRow(row, n int) bool {
 		// Too big to pool, so every render pays for it: allocate only once.
 		size = max(size, whole)
 	}
-	grown := make([]rune, min(max(n, size), maxRowRunes))
+	if n <= state.outlineLenLimit {
+		// Even rows never pass the width, so space beyond it would be wasted.
+		size = min(size, state.outlineLenLimit)
+	}
+	size = min(max(n, size), room)
+
+	grown := make([]rune, size)
 	copy(grown, line)
 	state.outputLine[row] = grown
+	state.lineRunes += size - len(line)
 	return true
+}
+
+// failLineTooLarge stops the render because a line would pass maxLineRunes.
+func (state *renderState) failLineTooLarge() {
+	state.err = fmt.Errorf("%w: its %d rows need more than %d characters together",
+		ErrLineTooLarge, state.charHeight, maxLineRunes)
 }
 
 // releaseRenderState returns a renderState to the pool.

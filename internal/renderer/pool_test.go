@@ -12,6 +12,8 @@ import (
 // set no width.
 func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 	state := &renderState{
+		outputLine:           [][]rune{make([]rune, 6), nil, nil, nil},
+		rowLengths:           make([]int, 4),
 		currentChar:          []string{"x"},
 		outlineLen:           7,
 		outlineLenLimit:      79,
@@ -29,7 +31,8 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		processingSpaceGlyph: true,
 		debug:                &debug.Session{},
 		textLen:              9,
-		err:                  ErrRowTooLong,
+		lineRunes:            8,
+		err:                  ErrLineTooLarge,
 	}
 
 	state.reset(4, '$', 2)
@@ -47,6 +50,7 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		outlineLenLimit: defaultOutlineLimit,
 		lastWordBreak:   -1,
 		textLen:         2,
+		lineRunes:       6, // the row kept above
 	}
 	//nolint:govet // deepequalerrors: err is only compared with nil
 	if !reflect.DeepEqual(got, want) {

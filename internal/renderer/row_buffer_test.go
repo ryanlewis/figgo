@@ -73,45 +73,68 @@ func rowLens(s string) []int {
 	return lens
 }
 
-// A row that no line break bounds must stop at the limit with an error, and the
-// pooled state must be clean for the next render.
-func TestRowLengthLimit(t *testing.T) {
-	const fits = 100 // glyphs of row to reach the limit
-	row := strings.Repeat("y", maxRowRunes/fits)
+// The rows of a line share one budget. Past it Render must return an error, and
+// the pooled state must be clean for the next render.
+func TestLineBudget(t *testing.T) {
+	// The budget is 64 MB. This counts every allocation of the render, freed or
+	// not: a row that reached the budget by doubling, the runes copied into it,
+	// and the output. The cases are small enough that even without a budget the
+	// rows would hold about 100 MB.
+	const maxAlloc = 256 << 20
+
+	rows := func(first string, height int, rest string) []string {
+		glyph := slices.Repeat([]string{rest}, height)
+		glyph[0] = first
+		return glyph
+	}
+	ys := func(n int) string { return strings.Repeat("y", n) }
+	widest := ys(defaultOutlineLimit)
+	const tallest = maxLineRunes / defaultOutlineLimit
+	padded := 1026 // leaves 1024 columns of padding beside a one-column glyph
 
 	tests := []struct {
-		name     string
-		glyph    []string
-		fits     int
-		width    int
-		dir      int
-		wantRows []int
+		name  string
+		glyph []string
+		count int
+		width *int
+		dir   int
+		fits  bool
 	}{
-		// Row 0 never fills the line, so it never wraps.
-		{"LTR", []string{"x", row}, fits, 200, 0, []int{fits, maxRowRunes}},
-		{"LTR one glyph", []string{"x", strings.Repeat("y", maxRowRunes)}, 1, 200, 0, []int{1, maxRowRunes}},
-		// In RTL no row outgrows row 0, so only a width over the limit gets there.
-		{"RTL", []string{row}, fits, 2 * maxRowRunes, 1, []int{2*maxRowRunes - 1}},
+		// With an empty first row the line never fills, so it never wraps.
+		{name: "one long row", glyph: rows("", 2, ys(200_000)), count: 85},
+		{name: "many long rows", glyph: rows("", 200, ys(1000)), count: 85},
+
+		{name: "tallest even font LTR", glyph: rows(widest, tallest, widest), count: 1, fits: true},
+		{name: "tallest even font RTL", glyph: rows(widest, tallest, widest), count: 1, dir: 1, fits: true},
+		{name: "tallest even font, several glyphs", glyph: rows(ys(3000), tallest, ys(3000)), count: 3, fits: true},
+		{name: "one row taller LTR", glyph: rows(widest, tallest+1, widest), count: 1},
+		{name: "one row taller RTL", glyph: rows(widest, tallest+1, widest), count: 1, dir: 1},
+
+		{name: "most RTL padding", glyph: rows("y", maxLineRunes/1024, "y"), count: 1, width: &padded, dir: 1, fits: true},
+		{name: "too much RTL padding", glyph: rows("y", maxLineRunes/1024+1, "y"), count: 1, width: &padded, dir: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			font := &parser.Font{Height: len(tt.glyph), Hardblank: '$', Characters: map[rune][]string{'a': tt.glyph}}
-			opts := &Options{Width: &tt.width, PrintDirection: &tt.dir}
 
-			got, err := Render(strings.Repeat("a", tt.fits), font, opts)
-			if err != nil || !slices.Equal(rowLens(got), tt.wantRows) {
-				t.Fatalf("at the limit: rows of %v bytes, error %v; want %v", rowLens(got), err, tt.wantRows)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			got, err := Render(strings.Repeat("a", tt.count), font, &Options{Width: tt.width, PrintDirection: &tt.dir})
+			runtime.ReadMemStats(&after)
+
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > maxAlloc {
+				t.Errorf("allocated %d MB, want at most %d", alloc>>20, maxAlloc>>20)
+			}
+			if tt.fits && (err != nil || got == "") {
+				t.Errorf("got %d bytes, error %v; want output", len(got), err)
+			}
+			if !tt.fits && (!errors.Is(err, ErrLineTooLarge) || got != "") {
+				t.Errorf("got %d bytes, error %v; want ErrLineTooLarge", len(got), err)
 			}
 
 			small := &parser.Font{Height: 2, Hardblank: '$', Characters: map[rune][]string{'b': {"b ", " b"}}}
-			for range 3 {
-				got, err = Render(strings.Repeat("a", tt.fits+1), font, opts)
-				if !errors.Is(err, ErrRowTooLong) || got != "" {
-					t.Fatalf("over the limit: %d bytes, error %v; want ErrRowTooLong", len(got), err)
-				}
-				if got, err := Render("bb", small, &Options{}); err != nil || got != "b b \n b b" {
-					t.Fatalf("after the error: got %q, error %v", got, err)
-				}
+			if got, err := Render("bb", small, &Options{}); err != nil || got != "b b \n b b" {
+				t.Errorf("next render: got %q, error %v", got, err)
 			}
 		})
 	}

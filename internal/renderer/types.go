@@ -14,8 +14,8 @@ var (
 	ErrUnsupportedRune = errors.New("unsupported rune")
 	// ErrInvalidGlyphHeight is returned when a glyph has incorrect height
 	ErrInvalidGlyphHeight = errors.New("invalid glyph height")
-	// ErrRowTooLong is returned when a row being drawn would pass maxRowRunes
-	ErrRowTooLong = errors.New("bad font format: glyph rows too uneven to draw")
+	// ErrLineTooLarge is returned when one line of output would pass maxLineRunes
+	ErrLineTooLarge = errors.New("line too large to draw")
 )
 
 // Smushing mode constants
@@ -73,6 +73,7 @@ type renderState struct {
 	smushMode         int // Smushing mode calculated from layout
 	inputCount        int // Count of characters in input buffer
 	textLen           int // Length of the input text, for sizing rows
+	lineRunes         int // Total size of the outputLine rows
 	lastWordBreak     int // Position of last space/word boundary in inputBuffer
 	wordbreakmode     int // State machine for line breaking
 
@@ -86,6 +87,6 @@ type renderState struct {
 	// Debug session for tracing
 	debug *debug.Session
 
-	// err stops the render; set by growRow when a row passes maxRowRunes
+	// err stops the render; set when a line passes maxLineRunes
 	err error
 }

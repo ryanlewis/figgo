@@ -44,6 +44,14 @@ jobs:
           version: v2.16.0
           args: --timeout=5m
 
+      - name: Checkout compatibility test fonts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: xero/figlet-fonts
+          ref: 417429ef36ab039cbf192a4424c60aa23fc32de8 # as in compat_test.go
+          path: testdata/figlet-fonts
+          persist-credentials: false
+
       - name: Run tests
         run: |
           go install gotest.tools/gotestsum@latest

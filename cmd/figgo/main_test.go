@@ -281,16 +281,6 @@ func oneLineFont(glyph func(r rune) string) string {
 	return sb.String()
 }
 
-// boxedFont draws x as "|x| ", so each layout mode gives a different line.
-func boxedFont() string {
-	return oneLineFont(func(r rune) string {
-		if r == ' ' {
-			return "_ "
-		}
-		return "|" + string(r) + "| "
-	})
-}
-
 // markerFont draws every character as marker, to show which file was loaded.
 func markerFont(marker string) string {
 	return oneLineFont(func(rune) string { return marker })
@@ -310,6 +300,18 @@ func fontDir(t *testing.T, files map[string]string) string {
 		}
 	}
 	return dir
+}
+
+// boxedDir returns a new directory holding boxed.flf, which draws x as "|x| ",
+// so each layout mode gives a different line.
+func boxedDir(t *testing.T) string {
+	t.Helper()
+	return fontDir(t, map[string]string{"boxed.flf": oneLineFont(func(r rune) string {
+		if r == ' ' {
+			return "_ "
+		}
+		return "|" + string(r) + "| "
+	})})
 }
 
 func TestCLIHelp(t *testing.T) {
@@ -343,7 +345,7 @@ func TestCLIVersion(t *testing.T) {
 func TestCLINoText(t *testing.T) {
 	t.Parallel()
 
-	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	dir := boxedDir(t)
 	got := runCLI(t, dir, nil, "-f", "boxed")
 	if got.code != 1 || !strings.Contains(got.stderr, "no text provided") {
 		t.Errorf("got exit %d, stderr:\n%s\nwant exit 1 and \"no text provided\"", got.code, got.stderr)
@@ -356,7 +358,7 @@ func TestCLINoText(t *testing.T) {
 func TestCLIBadFlags(t *testing.T) {
 	t.Parallel()
 
-	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	dir := boxedDir(t)
 	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "--no-such-flag", "ab"), 2, "--no-such-flag")
 	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "--width", "wide", "ab"), 2, "--width")
 }
@@ -437,7 +439,7 @@ func TestCLIRender(t *testing.T) {
 		{"unknown rune notation", []string{"--unknown-rune", "U+002A", "a☺b"}, "|a|*|b| \n"},
 	}
 
-	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	dir := boxedDir(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -450,7 +452,7 @@ func TestCLIRender(t *testing.T) {
 func TestCLIUnknownRuneErrors(t *testing.T) {
 	t.Parallel()
 
-	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	dir := boxedDir(t)
 	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "-u", "zz", "ab"), 1, "invalid rune format: zz")
 	// The replacement is not in the font either.
 	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "-u", "☻", "a☺b"), 1, "unsupported rune")
@@ -579,7 +581,7 @@ func TestCLIDebug(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+			dir := boxedDir(t)
 			got := runCLI(t, dir, tt.env, append(tt.args, "-f", "boxed", "ab")...)
 
 			trace := got.stderr
@@ -601,7 +603,7 @@ func TestCLIDebug(t *testing.T) {
 func TestCLIDebugUnwritableFile(t *testing.T) {
 	t.Parallel()
 
-	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	dir := boxedDir(t)
 	path := filepath.Join("no-such-dir", "trace.log")
 	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "--debug-file", path, "ab"), 1, "Error setting up debug")
 }
@@ -611,7 +613,7 @@ func TestCLIDebugUnwritableFile(t *testing.T) {
 func TestCLIDebugAfterRenderError(t *testing.T) {
 	t.Parallel()
 
-	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	dir := boxedDir(t)
 	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "--debug-file", "trace.log", "-u", "☻", "☺"), 1, "unsupported rune")
 
 	trace, err := os.ReadFile(filepath.Join(dir, "trace.log"))

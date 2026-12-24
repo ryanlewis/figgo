@@ -87,6 +87,7 @@ func (state *renderState) reset(height int, hardblank rune, textLen int) {
 		charHeight:      height,
 		hardblank:       hardblank,
 		outlineLenLimit: defaultOutlineLimit,
+		lineBudget:      maxLineRunes,
 		textLen:         textLen,
 	}
 
@@ -120,14 +121,14 @@ func (state *renderState) reset(height int, hardblank rune, textLen int) {
 
 // growRow makes room for n runes in a row, keeping what the row holds. Rows
 // grow only when written to, so memory follows the output and not the height
-// or width the font declares. If the rows would pass maxLineRunes together it
+// or width the font declares. If the rows would pass lineBudget together it
 // sets state.err and returns false, and the caller must not write.
 func (state *renderState) growRow(row, n int) bool {
 	line := state.outputLine[row]
 	if n <= len(line) {
 		return true
 	}
-	room := maxLineRunes - (state.lineRunes - len(line))
+	room := state.lineBudget - (state.lineRunes - len(line))
 	if n > room {
 		state.failLineTooLarge()
 		return false
@@ -160,10 +161,10 @@ func (state *renderState) growRow(row, n int) bool {
 	return true
 }
 
-// failLineTooLarge stops the render because a line would pass maxLineRunes.
+// failLineTooLarge stops the render because a line would pass lineBudget.
 func (state *renderState) failLineTooLarge() {
 	state.err = fmt.Errorf("%w: its %d rows would take more buffer space than the %d characters allowed for one line",
-		ErrLineTooLarge, state.charHeight, maxLineRunes)
+		ErrLineTooLarge, state.charHeight, state.lineBudget)
 }
 
 // releaseRenderState returns a renderState to the pool.

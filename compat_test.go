@@ -145,7 +145,8 @@ func TestExternalFontCompat(t *testing.T) {
 //
 // Generate golden files with:
 //
-//	go run ./cmd/generate-goldens -scan-dir testdata/figlet-fonts -layouts default -out testdata/goldens-compat
+//	go run ./cmd/generate-goldens -scan-dir testdata/figlet-fonts -layouts default \
+//		-samples "Hello,_World! Testing_123 ABCDEFGHIJKLM" -out testdata/goldens-compat
 func TestCompatGoldenFiles(t *testing.T) {
 	requireExternalFonts(t)
 

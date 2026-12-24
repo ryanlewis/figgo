@@ -311,8 +311,7 @@ func TestDefaultFontsAndLayouts(t *testing.T) {
 	wantCalls(t, got, calls...)
 }
 
-// TestDefaultSamples reads the log and not the files, because two of the names
-// differ only in case, and some file systems keep one file for both.
+// TestDefaultSamples reads the names from the log, which shows them in order.
 func TestDefaultSamples(t *testing.T) {
 	t.Parallel()
 
@@ -325,7 +324,7 @@ func TestDefaultSamples(t *testing.T) {
 	}
 	want := []string{
 		"Hello_World", "FIGgo_1_0", "95f0dac9", "The_quick_brown_fox_jumps_over_the_lazy_dog", "space", "a",
-		"three_spaces", "0d1a6f01", "c4e3c52d", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", "0123456789",
+		"three_spaces", "0d1a6f01", "c4e3c52d", "uppercase_alphabet", "abcdefghijklmnopqrstuvwxyz", "0123456789",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("samples written = %q\nwant %q", names, want)
@@ -362,6 +361,7 @@ func TestBadLists(t *testing.T) {
 	}{
 		{"unknown layout", []string{"-layouts", "default ful"}, `unknown layout "ful"`},
 		{"samples with one file name", []string{"-samples", "a.b x a,b"}, `samples "a.b" and "a,b" would both be written to a_b.md`},
+		{"samples with names that differ in case", []string{"-samples", "a x A"}, `samples "a" and "A" would both be written to A.md`},
 	}
 
 	for _, tt := range tests {
@@ -540,7 +540,7 @@ func TestSlugify(t *testing.T) {
 		{"   ", "three_spaces", standardGoldens},
 		{"$$$$", "0d1a6f01", standardGoldens},
 		{`!@#$%^&*()_+-=[]{}:;'",.<>?/\|`, "c4e3c52d", standardGoldens},
-		{"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", standardGoldens},
+		{"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "uppercase_alphabet", standardGoldens},
 		{"abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz", standardGoldens},
 		{"0123456789", "0123456789", standardGoldens},
 		// scanSamples
@@ -576,16 +576,13 @@ func TestSlugify(t *testing.T) {
 	}
 
 	for _, samples := range [][]string{defaultSamples, scanSamples} {
-		slugs := make(map[string]string)
 		for _, sample := range samples {
 			if !seen[sample] {
 				t.Errorf("sample %q is not in the table", sample)
 			}
-			slug := slugify(sample)
-			if other, ok := slugs[slug]; ok {
-				t.Errorf("samples %q and %q are both written to %s.md", other, sample, slug)
-			}
-			slugs[slug] = sample
+		}
+		if err := checkSlugs(samples); err != nil {
+			t.Error(err)
 		}
 	}
 }

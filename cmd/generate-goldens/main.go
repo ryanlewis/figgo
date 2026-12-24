@@ -192,15 +192,17 @@ func checkLayouts(layouts []string) error {
 	return nil
 }
 
-// checkSlugs fails if two samples would be written to the same file.
+// checkSlugs fails if two samples would be written to the same file. It ignores
+// case, as the file systems of macOS and Windows do.
 func checkSlugs(samples []string) error {
 	seen := make(map[string]string)
 	for _, sample := range samples {
 		slug := slugify(sample)
-		if other, ok := seen[slug]; ok && other != sample {
-			return fmt.Errorf("samples %q and %q would both be written to %s.md", other, sample, slug)
+		key := strings.ToLower(slug)
+		if other, ok := seen[key]; ok && other != sample {
+			return fmt.Errorf("samples %q and %q would both be written to %s.md, ignoring case", other, sample, slug)
 		}
-		seen[slug] = sample
+		seen[key] = sample
 	}
 	return nil
 }
@@ -407,6 +409,10 @@ func slugify(s string) string {
 	}
 	if s == "   " {
 		return "three_spaces"
+	}
+	if s == "ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
+		// The lower-case alphabet has the same name where case is ignored
+		return "uppercase_alphabet"
 	}
 
 	// For other strings, replace non-alphanumeric with underscore

@@ -116,9 +116,9 @@ func (c *FontCache) LoadFont(path string) (*Font, error) {
 		}
 	}
 
+	c.misses.Add(1)
 	font, err := ParseFontBytes(data)
 	if err != nil {
-		c.misses.Add(1)
 		return nil, err
 	}
 	font.Name = deriveNameFromPath(path, true)
@@ -161,9 +161,9 @@ func (c *FontCache) ParseFont(data []byte) (*Font, error) {
 		}
 	}
 
+	c.misses.Add(1)
 	font, err := ParseFontBytes(data)
 	if err != nil {
-		c.misses.Add(1)
 		return nil, err
 	}
 
@@ -255,16 +255,19 @@ func (c *FontCache) Stats() CacheStats {
 	}
 }
 
-// CacheStats contains cache performance statistics
+// CacheStats contains cache performance statistics.
+// Each LoadFont or ParseFont call counts as one hit or one miss. A font served
+// from memory or from the disk cache is a hit. Anything else is a miss,
+// including a file that cannot be read and a font that fails to parse.
 type CacheStats struct {
 	Size      int    // Current number of cached fonts
 	MaxSize   int    // Maximum cache size
-	Hits      uint64 // Number of cache hits
-	Misses    uint64 // Number of cache misses
+	Hits      uint64 // Number of calls served from memory or disk cache
+	Misses    uint64 // Number of calls not served from either cache
 	Evictions uint64 // Number of evictions
 }
 
-// HitRate returns the cache hit rate as a percentage (0-100)
+// HitRate returns hits as a percentage (0-100) of all calls, or 0 if there were none.
 func (s CacheStats) HitRate() float64 {
 	total := s.Hits + s.Misses
 	if total == 0 {

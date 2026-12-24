@@ -2,8 +2,10 @@
 package main
 
 import (
+	"embed"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,6 +22,12 @@ var (
 	commit  = "none"
 	date    = "unknown"
 )
+
+// bundledFonts holds copies of the files in the repository's fonts/ directory,
+// which go:embed cannot reach from here.
+//
+//go:embed fonts/*.flf
+var bundledFonts embed.FS
 
 func main() {
 	os.Exit(run())
@@ -41,7 +49,8 @@ func run() int {
 		debugPretty    bool
 	)
 
-	pflag.StringVarP(&fontPath, "font", "f", "standard", "Path to FIGfont file or font name")
+	pflag.StringVarP(&fontPath, "font", "f", "standard",
+		"Path to FIGfont file or font name (bundled: "+bundledFontNames()+")")
 	pflag.StringVarP(&unknownRune, "unknown-rune", "u", "?", "Rune to replace unknown/unsupported characters")
 	pflag.BoolVarP(&showVersion, "version", "v", false, "Show version information")
 	pflag.BoolVarP(&showHelp, "help", "h", false, "Show help message")
@@ -83,11 +92,8 @@ func run() int {
 		unknownRuneValue = parsed
 	}
 
-	// Resolve font path
-	resolvedPath := resolveFontPath(fontPath)
-
 	// Load font
-	fontFile, err := os.Open(resolvedPath)
+	fontFile, err := openFont(fontPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error opening font file: %v\n", err)
 		return 1
@@ -282,32 +288,50 @@ func parseDecimal(s string) (rune, bool) {
 	return 0, false
 }
 
-// resolveFontPath resolves a font path from either a full path or just a font name
-func resolveFontPath(fontPath string) string {
+// openFont opens the font file that fontPath resolves to. A bare name that
+// matches no file opens the bundled font of that name.
+func openFont(fontPath string) (fs.File, error) {
+	if path, ok := resolveFontPath(fontPath); ok {
+		return os.Open(path)
+	}
+
+	// Anything but a bare name is a path, and means that file only
+	if filepath.Base(fontPath) != fontPath {
+		return os.Open(fontPath)
+	}
+
+	if f, err := bundledFonts.Open("fonts/" + fontPath + ".flf"); err == nil {
+		return f, nil
+	}
+	return nil, fmt.Errorf("font %q not found (bundled fonts: %s)", fontPath, bundledFontNames())
+}
+
+// bundledFontNames lists the names of the bundled fonts, separated by commas.
+func bundledFontNames() string {
+	entries, _ := bundledFonts.ReadDir("fonts") // cannot fail: the directory is compiled in
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = strings.TrimSuffix(e.Name(), ".flf")
+	}
+	return strings.Join(names, ", ")
+}
+
+// resolveFontPath finds the file for a path or a font name, and reports
+// whether there is one. A path to a .flf file is not checked.
+func resolveFontPath(fontPath string) (string, bool) {
 	// If it's already a full path to a .flf file, use it directly
 	if filepath.Ext(fontPath) == ".flf" {
-		return fontPath
+		return fontPath, true
 	}
 
-	// Check if it exists as is
-	if _, err := os.Stat(fontPath); err == nil {
-		return fontPath
-	}
-
-	// Try adding .flf extension
+	// Try it as is, then with the .flf extension, then in the fonts/ directory
 	withExt := fontPath + ".flf"
-	if _, err := os.Stat(withExt); err == nil {
-		return withExt
+	for _, path := range []string{fontPath, withExt, filepath.Join("fonts", withExt)} {
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path, true
+		}
 	}
-
-	// Try in fonts/ directory
-	inFonts := filepath.Join("fonts", fontPath+".flf")
-	if _, err := os.Stat(inFonts); err == nil {
-		return inFonts
-	}
-
-	// Default to original path (will fail with better error later)
-	return fontPath
+	return "", false
 }
 
 func printHelp() {

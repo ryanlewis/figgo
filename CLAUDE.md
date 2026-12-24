@@ -27,11 +27,11 @@ Figgo is a high-performance Go library and CLI for rendering FIGlet-compatible A
 
 The codebase follows a clean separation of concerns:
 
-- **`figgo.go`**: Main public API entry point providing `ParseFont()`, `Render()`, and option functions
-- **`types.go`**: Core type definitions including the immutable `Font` struct and error constants
+- **`figgo.go`**: Main public API entry point providing `ParseFont()`, `LoadFont()` and `Render()`
+- **`types.go`**: Core type definitions including the immutable `Font` struct, error values and render options
 - **`layout.go`**: Layout bitmask definitions and fitting modes (Full-width, Kerning, Smushing)
 - **`font_cache.go`**: LRU font cache with SHA256 content-based keys for performance
-- **`internal/parser/`**: FIGfont file parsing logic with lazy trim computation and memory pooling
+- **`internal/parser/`**: FIGfont file parsing logic with scan buffer pooling
 - **`internal/renderer/`**: Text rendering engine with smushing rules and render buffer pooling
 - **`cmd/figgo/`**: CLI application for command-line FIGlet rendering
 - **`golden_test.go`**: Golden test harness for FIGlet compatibility verification
@@ -127,7 +127,7 @@ The renderer implements 6 horizontal controlled smushing rules with strict prece
 1. **Hardblank**: Two hardblanks merge to one (highest controlled precedence)
 2. **Equal**: Identical characters merge
 3. **Underscore**: `_` merges into border chars (`|/\[]{}()<>`)
-4. **Hierarchy**: Stronger replaces weaker: `|` > `/\` > `[]` > `{}` > `()` > `<>`
+4. **Hierarchy**: Of two different classes, the later one wins: `|`, `/\`, `[]`, `{}`, `()`, `<>`
 5. **Opposite pair**: `[]`, `{}`, `()` (and their reverses) become `|`
 6. **Big X**: `/\` → `|`, `\/` → `Y`, `><` → `X`
 
@@ -139,19 +139,17 @@ The renderer implements 6 horizontal controlled smushing rules with strict prece
 - **Layout Normalization**: Font headers provide `OldLayout` and possibly `FullLayout`. The public `Font.Layout` is normalized from header values; rule selection for smushing follows FIGlet (`-s`) semantics.
 - **Hardblank Handling**: Replace with spaces only after final rendering
 - **Print Direction**: 0=LTR, 1=RTL — affects smushing decisions and boundary calculations; the algorithm handles both directions.
-- **Error Policy**: Unknown runes → `?`, missing glyphs → `ErrUnsupportedRune`
+- **Error Policy**: A rune the font does not have is an error, unless `WithUnknownRune` gives a replacement that it has. The CLI replaces with `?`
 - **Performance Optimizations**:
-  - Memory pooling for parser buffers (64KB-4MB) and render buffers
+  - Pooling of the parser's scan buffers (64KB) and of render buffers
   - LRU font cache with SHA256 content-based keys
-  - Lazy computation of glyph trim data on first access
-  - Precomputed trim widths to avoid repeated scanning
   - `strings.Builder` for efficient string concatenation
 
 ## GitHub Workflow
 
 The project uses GitHub Actions for CI with the following jobs:
 - **Lint**: golangci-lint with comprehensive rules (`.golangci.yml`)
-- **Test**: Matrix testing across Go 1.22/1.23 and Linux/macOS/Windows
+- **Test**: One Go version (from `go.mod`) on Ubuntu
 - **Build**: Cross-compilation for multiple GOOS/GOARCH combinations
 - **Benchmark**: PR-triggered performance testing
 
@@ -171,11 +169,11 @@ The project uses GitHub Actions for CI with the following jobs:
 
 ## Debug Mode (Comprehensive, On/Off)
 
-A single, comprehensive debug mode is available to trace parsing, layout decisions, and renderer internals.
+A single, comprehensive debug mode is available to trace layout decisions and renderer internals.
 
 - Enable: set `FIGGO_DEBUG=1` or use CLI flags `--debug`, `--debug-file`, `--debug-pretty`.
 - Format: JSON Lines by default; pretty human-readable output with `--debug-pretty`.
-- Scope: Per-render session with a unique ID; events cover parser (summary), API (layout merge), renderer (start/end, overlap calculations, smush decisions, flush/split), and output.
+- Scope: Per-render session with a unique ID; events cover API (layout merge, only in `RenderTo`) and renderer (start/end, overlap calculations, smush decisions, flush/split).
 - Library: pass a session via `figgo.WithDebug(session)`; see `internal/debug/` for event types and sinks.
 
 This mode is zero-cost when disabled and provides structured, machine-parsable traces when enabled.

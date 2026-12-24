@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -141,27 +142,21 @@ type golden struct {
 }
 
 func (g *golden) file() string {
-	or := func(s, fallback string) string {
-		if s == "" {
-			return fallback
-		}
-		return s
-	}
 	fontDir := ""
 	if g.fontDir != "" {
 		fontDir = "font_dir: " + g.fontDir + "\n"
 	}
 	return "---\n" +
-		"font: " + or(g.font, "standard") + "\n" + fontDir +
-		"layout: " + or(g.layout, "default") + "\n" +
+		"font: " + cmp.Or(g.font, "standard") + "\n" + fontDir +
+		"layout: " + cmp.Or(g.layout, "default") + "\n" +
 		"sample: " + g.sample + "\n" +
 		"width: 80\n" +
-		"figlet_version: " + or(g.version, "FIGlet 9.8.7") + "\n" +
-		or(g.info, "font_info: font info\nlayout_info: \"20205\"\n") +
+		"figlet_version: " + cmp.Or(g.version, "FIGlet 9.8.7") + "\n" +
+		cmp.Or(g.info, "font_info: font info\nlayout_info: \"20205\"\n") +
 		"print_direction: 0\n" +
 		"generated: DATE\n" +
 		"generator: generate-goldens\n" +
-		"figlet_args: " + or(g.args, "-w 80") + "\n" +
+		"figlet_args: " + cmp.Or(g.args, "-w 80") + "\n" +
 		"checksum_sha256: " + calculateChecksum(g.art) + "\n" +
 		"---\n\n````text\n" + g.art + "\n````\n"
 }

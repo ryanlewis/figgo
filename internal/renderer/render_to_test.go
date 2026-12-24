@@ -268,3 +268,39 @@ func TestRenderToUTF8(t *testing.T) {
 		t.Errorf("RenderTo() byte length = %d, want %d", gotLen, len(want))
 	}
 }
+
+// Hardblanks and NULs print as spaces, so trimming must remove them as well.
+func TestRenderToTrimsHardblanks(t *testing.T) {
+	font := &parser.Font{
+		Height:    5,
+		Hardblank: '$',
+		Characters: map[rune][]string{
+			'a': {"$a$ ", "a \x00$", "$$$$", "\x00  \x00", "a$b "},
+		},
+	}
+	width := 7
+	ltr, rtl := 0, 1
+
+	tests := []struct {
+		name      string
+		direction *int
+		trim      bool
+		want      string
+	}{
+		{"left to right", &ltr, false, " a  \na   \n    \n    \na b "},
+		{"left to right, trimmed", &ltr, true, " a\na\n\n\na b"},
+		{"right to left", &rtl, false, "   a  \n  a   \n      \n      \n  a b "},
+		{"right to left, trimmed", &rtl, true, "   a\n  a\n\n\n  a b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render("a", font, &Options{PrintDirection: tt.direction, Width: &width, TrimWhitespace: tt.trim})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

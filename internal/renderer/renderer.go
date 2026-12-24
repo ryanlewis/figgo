@@ -704,8 +704,8 @@ func (state *renderState) flushLine() {
 		// Process the line, replacing hardblanks and optionally trimming
 		lastNonSpace := len(actualLine) - 1
 		if state.trimWhitespace {
-			// Find last non-space character
-			for lastNonSpace >= 0 && actualLine[lastNonSpace] == ' ' {
+			// Find the last character that does not print as a space
+			for lastNonSpace >= 0 && state.printedRune(actualLine[lastNonSpace]) == ' ' {
 				lastNonSpace--
 			}
 		}
@@ -714,12 +714,7 @@ func (state *renderState) flushLine() {
 
 		// Write runes to buffer, replacing hardblanks
 		for j := 0; j <= lastNonSpace; j++ {
-			r := actualLine[j]
-			if r == state.hardblank || r == 0 { // a font file can hold a NUL
-				r = ' '
-			}
-			// Append rune to buffer
-			state.outputBuffer = utf8.AppendRune(state.outputBuffer, r)
+			state.outputBuffer = utf8.AppendRune(state.outputBuffer, state.printedRune(actualLine[j]))
 		}
 
 		// Add newline after each row
@@ -747,6 +742,15 @@ func (state *renderState) flushLine() {
 
 	// Reset the line state for next line
 	state.resetLine()
+}
+
+// printedRune returns what a rune of the line prints as: a hardblank is a
+// space, and so is a NUL, which a font file can hold.
+func (state *renderState) printedRune(r rune) rune {
+	if r == state.hardblank || r == 0 {
+		return ' '
+	}
+	return r
 }
 
 // appendPadding right-justifies a row with n spaces. On a blank row they are

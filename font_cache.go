@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 )
@@ -94,6 +93,7 @@ func LoadFontCached(path string) (*Font, error) {
 }
 
 // LoadFont loads a font from the filesystem with caching.
+// Font.Name is derived from path, as in the package-level LoadFont.
 // This method is safe for concurrent use.
 func (c *FontCache) LoadFont(path string) (*Font, error) {
 	if font, ok := c.lookup(path); ok {
@@ -109,9 +109,7 @@ func (c *FontCache) LoadFont(path string) (*Font, error) {
 	if c.disk != nil {
 		hash := contentHash(data)
 		if font := c.disk.get(hash); font != nil {
-			if font.Name == "" {
-				font.Name = filepath.Base(path)
-			}
+			font.Name = deriveNameFromPath(path, true)
 			c.put(path, font)
 			c.hits.Add(1)
 			return font, nil
@@ -123,7 +121,7 @@ func (c *FontCache) LoadFont(path string) (*Font, error) {
 		c.misses.Add(1)
 		return nil, err
 	}
-	font.Name = filepath.Base(path)
+	font.Name = deriveNameFromPath(path, true)
 
 	c.put(path, font)
 
@@ -145,6 +143,7 @@ func ParseFontCached(data []byte) (*Font, error) {
 // ParseFont parses a font from byte data with caching.
 // Uses SHA256 content hash as the cache key. The "sha256:" prefix
 // distinguishes content keys from path keys.
+// Font.Name is left empty, as in ParseFontBytes.
 // This method is safe for concurrent use.
 func (c *FontCache) ParseFont(data []byte) (*Font, error) {
 	hash := contentHash(data)

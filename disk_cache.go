@@ -154,6 +154,8 @@ func newDiskCache(cfg DiskCacheConfig) *diskCache {
 }
 
 // get returns nil if not found or on any error (silent fallback).
+// The font has no Name: entries are keyed by content, so the stored name is only
+// that of the first path loaded. Callers that have a path set their own.
 func (dc *diskCache) get(hash string) *Font {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
@@ -180,6 +182,7 @@ func (dc *diskCache) get(hash string) *Font {
 
 	dc.moveToFront(idx)
 
+	font.Name = ""
 	return font
 }
 

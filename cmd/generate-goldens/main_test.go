@@ -28,6 +28,28 @@ const (
 	// These make the fake figlet refuse -v or -s.
 	noVersionEnv = "GO_TEST_FIGLET_NO_VERSION=1"
 	noSmushEnv   = "GO_TEST_FIGLET_NO_SMUSH=1"
+
+	// callsEnv names the file where the fake figlet notes its arguments.
+	callsEnv = "GO_TEST_FIGLET_CALLS"
+)
+
+// banner is how the text starts that figlet 2.2.5 prints for -v and for -I 0.
+//
+//nolint:misspell // Christiaan is a name
+const banner = `FIGlet Copyright (C) 1991-2012 Glenn Chappell, Ian Chai, John Cowan,
+Christiaan Keet and Claudio Matsuoka
+Internet: <info@figlet.org> Version: 2.2.5, date: 31 May 2012
+
+FIGlet, along with the various FIGlet fonts and documentation, may be
+freely copied and distributed.
+`
+
+// These are known bugs, not the wanted values. The version is the start of the
+// copyright line. The font and layout information say nothing about the font:
+// they are figlet's copyright line and its version as a number.
+const (
+	recordedVersion = "FIGlet Copyright"
+	recordedInfo    = "font_info: FIGlet Copyright (C) 1991-2012 Glenn Chappell, Ian Chai, John Cowan,\nlayout_info: \"20205\"\n"
 )
 
 func TestMain(m *testing.M) {
@@ -42,25 +64,31 @@ func TestMain(m *testing.M) {
 	}
 }
 
-// fakeFiglet prints its arguments and its input, so that a golden shows how
-// figlet was called. Three font names are special: broken fails, noinfo has no
-// font information, and cp437 prints bytes that are not UTF-8.
+// fakeFiglet draws its arguments and its input, so that a golden shows how
+// figlet was called. It answers -v and -I as figlet 2.2.5 does, which does not
+// open the font for them. Three font names are special: broken cannot be drawn,
+// noinfo makes -I fail, and cp437 prints bytes that are not UTF-8.
 func fakeFiglet(args []string) int {
+	if err := noteCall(args); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+
 	has := func(arg string) bool { return slices.Contains(args, arg) }
 	switch {
 	case has("-v"):
 		if os.Getenv("GO_TEST_FIGLET_NO_VERSION") != "" {
 			return 1
 		}
-		fmt.Print("a fake\nFIGlet 9.8.7 for tests\nFIGlet again\n")
-	case has("broken"),
-		has("-I") && has("noinfo"),
-		has("-s") && os.Getenv("GO_TEST_FIGLET_NO_SMUSH") != "":
+		fmt.Print(banner)
+	case has("-I") && has("noinfo"):
 		return 1
 	case has("-I") && has("0"):
-		fmt.Print(" font info \nsecond line\n")
+		fmt.Print(banner)
 	case has("-I") && has("1"):
 		fmt.Print("20205\n")
+	case has("broken"), has("-s") && os.Getenv("GO_TEST_FIGLET_NO_SMUSH") != "":
+		return 1
 	case has("cp437"):
 		fmt.Print("\xdb\xdb\xb4\n")
 	default:
@@ -73,6 +101,15 @@ func fakeFiglet(args []string) int {
 	return 0
 }
 
+func noteCall(args []string) error {
+	f, err := os.OpenFile(os.Getenv(callsEnv), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, strings.Join(args, " "))
+	return errors.Join(err, f.Close())
+}
+
 // fakeArt is what the fake figlet draws, less the newline that ends it. The
 // blank last line belongs to the drawing.
 func fakeArt(text string, args ...string) string {
@@ -82,6 +119,7 @@ func fakeArt(text string, args ...string) string {
 type result struct {
 	stderr string
 	code   int
+	calls  []string // the different argument lists figlet got, sorted
 }
 
 // runGenerator runs generate-goldens in dir with the fake figlet.
@@ -103,6 +141,8 @@ func runGenerator(t *testing.T, dir string, env []string, args ...string) result
 	cmd.Dir = dir
 	// Without the GORACE setting, race-built children sleep for a second on exit.
 	cmd.Env = append(os.Environ(), roleEnv+"="+roleGenerator, "GOCOVERDIR="+coverDir, "GORACE=atexit_sleep_ms=0")
+	callsFile := filepath.Join(t.TempDir(), "calls")
+	cmd.Env = append(cmd.Env, callsEnv+"="+callsFile)
 	cmd.Env = append(cmd.Env, env...)
 
 	var stdout, stderr bytes.Buffer
@@ -110,13 +150,29 @@ func runGenerator(t *testing.T, dir string, env []string, args ...string) result
 	cmd.Stderr = &stderr
 
 	var exitErr *exec.ExitError
-	if err := cmd.Run(); err != nil && !errors.As(err, &exitErr) {
+	if err = cmd.Run(); err != nil && !errors.As(err, &exitErr) {
 		t.Fatalf("running generate-goldens %q: %v", args, err)
 	}
 	if stdout.Len() > 0 {
 		t.Errorf("generate-goldens %q wrote to stdout:\n%s", args, stdout.String())
 	}
-	return result{stderr.String(), cmd.ProcessState.ExitCode()}
+
+	noted, err := os.ReadFile(callsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Split(strings.TrimSuffix(string(noted), "\n"), "\n")
+	slices.Sort(calls)
+	return result{stderr.String(), cmd.ProcessState.ExitCode(), slices.Compact(calls)}
+}
+
+// wantCalls checks how figlet was called, but not how often or in which order.
+func wantCalls(t *testing.T, got result, want ...string) {
+	t.Helper()
+	slices.Sort(want)
+	if !slices.Equal(got.calls, want) {
+		t.Errorf("figlet calls = %q\nwant %q", got.calls, want)
+	}
 }
 
 // wantRun checks the exit code and that stderr holds each of the texts.
@@ -151,8 +207,8 @@ func (g *golden) file() string {
 		"layout: " + cmp.Or(g.layout, "default") + "\n" +
 		"sample: " + g.sample + "\n" +
 		"width: 80\n" +
-		"figlet_version: " + cmp.Or(g.version, "FIGlet 9.8.7") + "\n" +
-		cmp.Or(g.info, "font_info: font info\nlayout_info: \"20205\"\n") +
+		"figlet_version: " + cmp.Or(g.version, recordedVersion) + "\n" +
+		cmp.Or(g.info, recordedInfo) +
 		"print_direction: 0\n" +
 		"generated: DATE\n" +
 		"generator: generate-goldens\n" +
@@ -212,16 +268,13 @@ func TestGoldenFileText(t *testing.T) {
 
 	dir := t.TempDir()
 	wantRun(t, runGenerator(t, dir, nil, "-fonts", "standard", "-layouts", "kern", "-samples", `"it's:"`), 0,
-		"Using figlet version: FIGlet 9.8.7", "Generating standard/kerning/it_s.md", "1 generated, 0 skipped")
+		"Using figlet version: "+recordedVersion, "Generating standard/kerning/it_s.md", "1 generated, 0 skipped")
 	wantFiles(t, dir, map[string]string{"testdata/goldens/standard/kerning/it_s.md": `---
 font: standard
 layout: kern
 sample: '"it''s:"'
 width: 80
-figlet_version: FIGlet 9.8.7
-font_info: font info
-layout_info: "20205"
-print_direction: 0
+figlet_version: ` + recordedVersion + "\n" + recordedInfo + `print_direction: 0
 generated: DATE
 generator: generate-goldens
 figlet_args: -k -w 80
@@ -241,10 +294,14 @@ func TestDefaultFontsAndLayouts(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	wantRun(t, runGenerator(t, dir, nil, "-out", "out", "-samples", "a"), 0, "16 generated, 0 skipped")
+	got := runGenerator(t, dir, nil, "-out", "out", "-samples", "a")
+	wantRun(t, got, 0, "16 generated, 0 skipped")
+
+	calls := []string{"-v", "-s -f standard"} // the second asks whether figlet knows -s
 
 	want := make(map[string]string)
 	for _, font := range []string{"standard", "slant", "small", "big"} {
+		calls = append(calls, "-f "+font+" -I 0", "-f "+font+" -I 1")
 		for _, l := range []struct{ layout, dir, arg string }{
 			{"default", "default", ""},
 			{"full", "full-width", "-W"},
@@ -252,6 +309,7 @@ func TestDefaultFontsAndLayouts(t *testing.T) {
 			{"smush", "smushing", "-s"},
 		} {
 			args := strings.Fields(l.arg + " -w 80")
+			calls = append(calls, "-f "+font+" "+strings.Join(args, " "))
 			want[font+"/"+l.dir+"/a.md"] = (&golden{
 				font: font, layout: l.layout, sample: "a", args: strings.Join(args, " "),
 				art: fakeArt("a", append([]string{"-f", font}, args...)...),
@@ -259,6 +317,7 @@ func TestDefaultFontsAndLayouts(t *testing.T) {
 		}
 	}
 	wantFiles(t, filepath.Join(dir, "out"), want)
+	wantCalls(t, got, calls...)
 }
 
 // TestDefaultSamples reads the log and not the files, because two of the names
@@ -306,8 +365,8 @@ func TestScanDir(t *testing.T) {
 	t.Run("default samples", func(t *testing.T) {
 		t.Parallel()
 		dir := setup(t)
-		wantRun(t, runGenerator(t, dir, nil, "-out", "out", "-scan-dir", "in", "-layouts", "default"), 0,
-			"Discovered 2 fonts in in", "6 generated, 0 skipped")
+		got := runGenerator(t, dir, nil, "-out", "out", "-scan-dir", "in", "-layouts", "default")
+		wantRun(t, got, 0, "Discovered 2 fonts in in", "6 generated, 0 skipped")
 
 		want := make(map[string]string)
 		for _, font := range []string{"A Font", "small"} {
@@ -320,13 +379,17 @@ func TestScanDir(t *testing.T) {
 			}
 		}
 		wantFiles(t, filepath.Join(dir, "out"), want)
+		wantCalls(t, got, "-v",
+			"-d in -f A Font -I 0", "-d in -f A Font -I 1", "-d in -f A Font -w 80",
+			"-d in -f small -I 0", "-d in -f small -I 1", "-d in -f small -w 80")
 	})
 
 	t.Run("with fonts, fontdir and samples", func(t *testing.T) {
 		t.Parallel()
 		dir := setup(t)
-		wantRun(t, runGenerator(t, dir, nil, "-out", "out", "-scan-dir", "in", "-fonts", "big",
-			"-fontdir", "elsewhere", "-layouts", "default", "-samples", "a b"), 0, "4 generated, 0 skipped")
+		got := runGenerator(t, dir, nil, "-out", "out", "-scan-dir", "in", "-fonts", "big",
+			"-fontdir", "elsewhere", "-layouts", "default", "-samples", "a b")
+		wantRun(t, got, 0, "4 generated, 0 skipped")
 
 		want := make(map[string]string)
 		for _, font := range []string{"A Font", "small"} {
@@ -337,6 +400,9 @@ func TestScanDir(t *testing.T) {
 			}
 		}
 		wantFiles(t, filepath.Join(dir, "out"), want)
+		wantCalls(t, got, "-v",
+			"-d elsewhere -f A Font -I 0", "-d elsewhere -f A Font -I 1", "-d elsewhere -f A Font -w 80",
+			"-d elsewhere -f small -I 0", "-d elsewhere -f small -I 1", "-d elsewhere -f small -w 80")
 	})
 
 	t.Run("missing", func(t *testing.T) {

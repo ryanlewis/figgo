@@ -417,8 +417,8 @@ func TestParseHeaderEdgeCases(t *testing.T) {
 	}
 }
 
-// TestParse_HugeHeaderCounts checks that a truncated font fails with the normal
-// EOF error, at a cost set by the input rather than by the header's numbers.
+// TestParse_HugeHeaderCounts checks that a truncated font fails with a normal
+// error, at a cost set by the input rather than by the header's numbers.
 func TestParse_HugeHeaderCounts(t *testing.T) {
 	const maxAlloc = 1 << 20
 
@@ -439,8 +439,10 @@ func TestParse_HugeHeaderCounts(t *testing.T) {
 			_, err := Parse(strings.NewReader(tt.input))
 			runtime.ReadMemStats(&after)
 
-			if err == nil || !strings.Contains(err.Error(), "unexpected EOF") {
-				t.Errorf("Parse() error = %v, want unexpected EOF", err)
+			// Where int is 32 bits, the overflowing counts do not fit it at all.
+			if err == nil || (!strings.Contains(err.Error(), "unexpected EOF") &&
+				!strings.Contains(err.Error(), "value out of range")) {
+				t.Errorf("Parse() error = %v, want unexpected EOF or value out of range", err)
 			}
 			if got := after.TotalAlloc - before.TotalAlloc; got > maxAlloc {
 				t.Errorf("Parse() allocated %d bytes for a %d-byte input, want at most %d",

@@ -281,7 +281,7 @@ func (state *renderState) handleOversizedFirstChar(glyph []string, charIdx int) 
 		if !state.growRow(row, min(len(runeSlice), state.outlineLenLimit)) {
 			return false
 		}
-		if state.right2left != 0 && state.outlineLenLimit > 1 {
+		if state.right2left != 0 {
 			start := len(runeSlice) - state.outlineLenLimit
 			if start < 0 {
 				start = 0

@@ -77,3 +77,20 @@ func TestRTLUnevenRows(t *testing.T) {
 		})
 	}
 }
+
+// A character wider than the line shows its right-hand side.
+func TestRTLOversizedCharacter(t *testing.T) {
+	font, err := ParseFontBytes(writeFont("flf2a$ 1 1 10 0 0 0 0", 1, map[rune][]string{'a': {"abc"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for width, want := range map[int]string{2: "c", 3: "bc", 4: "abc"} {
+		got, err := Render("a", font, WithPrintDirection(1), WithWidth(width))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("width %d: got %q, want %q", width, got, want)
+		}
+	}
+}

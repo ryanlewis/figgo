@@ -53,6 +53,8 @@ jobs:
           persist-credentials: false
 
       - name: Run tests
+        env:
+          FIGGO_REQUIRE_COMPAT_FONTS: "1" # fail, not skip, without the fonts
         run: |
           go install gotest.tools/gotestsum@latest
           gotestsum --junitfile test-results.xml --format github-actions -- -race -count=1 -coverprofile=coverage.txt -covermode=atomic ./...

@@ -14,16 +14,17 @@ const (
 	externalFontsDir = "testdata/figlet-fonts"
 	compatGoldensDir = "testdata/goldens-compat"
 
-	// The commit that the goldens were checked against. The workflows that run
-	// the tests check out the same one.
+	// The commit that the goldens were checked against. ci.yml checks out the
+	// same one.
 	externalFontsCommit = "417429ef36ab039cbf192a4424c60aa23fc32de8"
 
 	externalFontCount = 376
 	compatGoldenCount = 3 * externalFontCount // three texts for each font
 )
 
-// requireExternalFonts skips the test when the font collection is missing. In
-// CI it fails instead, so that these tests cannot stop running unnoticed.
+// requireExternalFonts skips the test when the font collection is missing. With
+// FIGGO_REQUIRE_COMPAT_FONTS=1, which ci.yml sets, it fails instead, so that
+// these tests cannot stop running unnoticed.
 //
 // To run them, clone the collection from the root of the repository:
 //
@@ -35,7 +36,7 @@ func requireExternalFonts(t *testing.T) {
 		return
 	}
 	const msg = "no fonts at %s: clone https://github.com/xero/figlet-fonts there and check out %s"
-	if os.Getenv("CI") != "" {
+	if os.Getenv("FIGGO_REQUIRE_COMPAT_FONTS") == "1" {
 		t.Fatalf(msg, externalFontsDir, externalFontsCommit)
 	}
 	t.Skipf(msg, externalFontsDir, externalFontsCommit)

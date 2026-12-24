@@ -833,8 +833,9 @@ func (state *renderState) flushLine() {
 			padding = 0
 		}
 		// The padding is not in the row buffers, but it is as much a part of
-		// the line as they are.
-		if padding*state.charHeight > maxLineRunes {
+		// the line as they are. Dividing keeps this from overflowing a 32-bit
+		// int; charHeight is not zero here.
+		if padding > maxLineRunes/state.charHeight {
 			state.failLineTooLarge()
 			return
 		}

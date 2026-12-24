@@ -163,7 +163,11 @@ func (state *renderState) growRow(row, n int) bool {
 	size := 2 * len(line)
 	if len(line) == 0 {
 		// First write: n is about one glyph wide, so guess the line from it.
-		size = min(n*state.textLen, whole)
+		// Dividing keeps the product from overflowing a 32-bit int.
+		size = whole
+		if state.textLen < whole/n {
+			size = n * state.textLen
+		}
 	}
 	if size > maxRetainOutputLine {
 		// Too big to pool, so every render pays for it: allocate only once.
@@ -184,7 +188,7 @@ func (state *renderState) growRow(row, n int) bool {
 
 // failLineTooLarge stops the render because a line would pass maxLineRunes.
 func (state *renderState) failLineTooLarge() {
-	state.err = fmt.Errorf("%w: its %d rows need more than %d characters together",
+	state.err = fmt.Errorf("%w: its %d rows would take more buffer space than the %d characters allowed for one line",
 		ErrLineTooLarge, state.charHeight, maxLineRunes)
 }
 

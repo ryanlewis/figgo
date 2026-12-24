@@ -15,13 +15,15 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  checks: write
-  pull-requests: write
+  contents: read
 
 jobs:
   ci:
     name: CI (Lint & Test)
     runs-on: ubuntu-latest
+    permissions: # for Publish Test Results
+      checks: write
+      pull-requests: write
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,6 +32,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # The first job to finish saves the default key, with little in it.
+          # Hashing a second file gives this job a cache of its own.
+          cache-dependency-path: |
+            go.sum
+            .golangci.yml
 
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -63,7 +70,6 @@ jobs:
 
   build:
     name: Build
-    needs: [ci]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -73,6 +79,10 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # A cache of its own, as in the ci job.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
 
       - name: Build all binaries
         run: |

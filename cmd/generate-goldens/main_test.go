@@ -33,7 +33,7 @@ const (
 	callsEnv = "GO_TEST_FIGLET_CALLS"
 )
 
-// banner is how the text starts that figlet 2.2.5 prints for -v and for -I 0.
+// banner is how the text starts that figlet 2.2.5 prints for -v.
 //
 //nolint:misspell // Christiaan is a name
 const banner = `FIGlet Copyright (C) 1991-2012 Glenn Chappell, Ian Chai, John Cowan,
@@ -44,13 +44,7 @@ FIGlet, along with the various FIGlet fonts and documentation, may be
 freely copied and distributed.
 `
 
-// These are known bugs, not the wanted values. The version is the start of the
-// copyright line. The font and layout information say nothing about the font:
-// they are figlet's copyright line and its version as a number.
-const (
-	recordedVersion = "FIGlet Copyright"
-	recordedInfo    = "font_info: FIGlet Copyright (C) 1991-2012 Glenn Chappell, Ian Chai, John Cowan,\nlayout_info: \"20205\"\n"
-)
+const bannerVersion = "FIGlet 2.2.5"
 
 func TestMain(m *testing.M) {
 	switch os.Getenv(roleEnv) {
@@ -65,9 +59,8 @@ func TestMain(m *testing.M) {
 }
 
 // fakeFiglet draws its arguments and its input, so that a golden shows how
-// figlet was called. It answers -v and -I as figlet 2.2.5 does, which does not
-// open the font for them. Three font names are special: broken cannot be drawn,
-// noinfo makes -I fail, and cp437 prints bytes that are not UTF-8.
+// figlet was called. Two font names are special: broken cannot be drawn, and
+// cp437 prints bytes that are not UTF-8.
 func fakeFiglet(args []string) int {
 	if err := noteCall(args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -81,12 +74,6 @@ func fakeFiglet(args []string) int {
 			return 1
 		}
 		fmt.Print(banner)
-	case has("-I") && has("noinfo"):
-		return 1
-	case has("-I") && has("0"):
-		fmt.Print(banner)
-	case has("-I") && has("1"):
-		fmt.Print("20205\n")
 	case has("broken"), has("-s") && os.Getenv("GO_TEST_FIGLET_NO_SMUSH") != "":
 		return 1
 	case has("cp437"):
@@ -192,9 +179,7 @@ func wantRun(t *testing.T, got result, code int, texts ...string) {
 // values that the fake figlet gives the font standard in the default layout.
 type golden struct {
 	font, fontDir, layout, sample string // sample as YAML writes it
-	version, info                 string
-	args                          string
-	art                           string
+	version, args, art            string
 }
 
 func (g *golden) file() string {
@@ -207,8 +192,7 @@ func (g *golden) file() string {
 		"layout: " + cmp.Or(g.layout, "default") + "\n" +
 		"sample: " + g.sample + "\n" +
 		"width: 80\n" +
-		"figlet_version: " + cmp.Or(g.version, recordedVersion) + "\n" +
-		cmp.Or(g.info, recordedInfo) +
+		"figlet_version: " + cmp.Or(g.version, bannerVersion) + "\n" +
 		"print_direction: 0\n" +
 		"generated: DATE\n" +
 		"generator: generate-goldens\n" +
@@ -268,13 +252,14 @@ func TestGoldenFileText(t *testing.T) {
 
 	dir := t.TempDir()
 	wantRun(t, runGenerator(t, dir, nil, "-fonts", "standard", "-layouts", "kern", "-samples", `"it's:"`), 0,
-		"Using figlet version: "+recordedVersion, "Generating standard/kerning/it_s.md", "1 generated, 0 skipped")
+		"Using figlet version: "+bannerVersion, "Generating standard/kerning/it_s.md", "1 generated, 0 skipped")
 	wantFiles(t, dir, map[string]string{"testdata/goldens/standard/kerning/it_s.md": `---
 font: standard
 layout: kern
 sample: '"it''s:"'
 width: 80
-figlet_version: ` + recordedVersion + "\n" + recordedInfo + `print_direction: 0
+figlet_version: ` + bannerVersion + `
+print_direction: 0
 generated: DATE
 generator: generate-goldens
 figlet_args: -k -w 80
@@ -297,11 +282,11 @@ func TestDefaultFontsAndLayouts(t *testing.T) {
 	got := runGenerator(t, dir, nil, "-out", "out", "-samples", "a")
 	wantRun(t, got, 0, "16 generated, 0 skipped")
 
-	calls := []string{"-v", "-s -f standard"} // the second asks whether figlet knows -s
+	calls := []string{"-v"}
 
 	want := make(map[string]string)
 	for _, font := range []string{"standard", "slant", "small", "big"} {
-		calls = append(calls, "-f "+font+" -I 0", "-f "+font+" -I 1")
+		calls = append(calls, "-f "+font+" -s") // asks whether figlet knows -s
 		for _, l := range []struct{ layout, dir, arg string }{
 			{"default", "default", ""},
 			{"full", "full-width", "-W"},
@@ -351,6 +336,38 @@ func TestSmushWithoutDashS(t *testing.T) {
 	}).file()})
 }
 
+// TestSmushProbe checks that the question whether figlet knows -s is asked with
+// the font to draw. Any other font may be missing.
+func TestSmushProbe(t *testing.T) {
+	t.Parallel()
+
+	got := runGenerator(t, t.TempDir(), nil, "-fontdir", "in", "-fonts", "small", "-layouts", "smush", "-samples", "a")
+	wantRun(t, got, 0, "1 generated, 0 skipped")
+	wantCalls(t, got, "-v", "-d in -f small -s", "-d in -f small -s -w 80")
+}
+
+func TestBadLists(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"unknown layout", []string{"-layouts", "default ful"}, `unknown layout "ful"`},
+		{"samples with one file name", []string{"-samples", "a.b x a,b"}, `samples "a.b" and "a,b" would both be written to a_b.md`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			wantRun(t, runGenerator(t, dir, nil, append(tt.args, "-fonts", "standard")...), 1, tt.want)
+			wantFiles(t, dir, nil)
+		})
+	}
+}
+
 func TestScanDir(t *testing.T) {
 	t.Parallel()
 
@@ -379,9 +396,7 @@ func TestScanDir(t *testing.T) {
 			}
 		}
 		wantFiles(t, filepath.Join(dir, "out"), want)
-		wantCalls(t, got, "-v",
-			"-d in -f A Font -I 0", "-d in -f A Font -I 1", "-d in -f A Font -w 80",
-			"-d in -f small -I 0", "-d in -f small -I 1", "-d in -f small -w 80")
+		wantCalls(t, got, "-v", "-d in -f A Font -w 80", "-d in -f small -w 80")
 	})
 
 	t.Run("with fonts, fontdir and samples", func(t *testing.T) {
@@ -400,15 +415,31 @@ func TestScanDir(t *testing.T) {
 			}
 		}
 		wantFiles(t, filepath.Join(dir, "out"), want)
-		wantCalls(t, got, "-v",
-			"-d elsewhere -f A Font -I 0", "-d elsewhere -f A Font -I 1", "-d elsewhere -f A Font -w 80",
-			"-d elsewhere -f small -I 0", "-d elsewhere -f small -I 1", "-d elsewhere -f small -w 80")
+		wantCalls(t, got, "-v", "-d elsewhere -f A Font -w 80", "-d elsewhere -f small -w 80")
 	})
 
 	t.Run("missing", func(t *testing.T) {
 		t.Parallel()
 		wantRun(t, runGenerator(t, t.TempDir(), nil, "-scan-dir", "missing"), 1, "Failed to scan directory missing")
 	})
+
+	// figlet opens only NAME.flf, and only in the directory it is given.
+	for _, name := range []string{"Upper.FLF", "sub/deep.flf"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := setup(t)
+			writeFile(t, filepath.Join(dir, "in", name), "")
+			args := []string{"-out", "out", "-scan-dir", "in", "-layouts", "default", "-samples", "a"}
+			warning := "cannot use font " + filepath.Join("in", name)
+
+			got := runGenerator(t, dir, nil, append(args, "-strict")...)
+			wantRun(t, got, 1, warning)
+			wantFiles(t, filepath.Join(dir, "out"), nil)
+
+			got = runGenerator(t, dir, nil, args...)
+			wantRun(t, got, 0, "Warning: skipped: "+warning, "Discovered 2 fonts in in", "2 generated, 0 skipped")
+		})
+	}
 }
 
 // TestFigletOutput covers what the generator does with figlet's answers.
@@ -425,8 +456,6 @@ func TestFigletOutput(t *testing.T) {
 			golden{art: fakeArt("a", "-d", "in", "-f", "standard", "-w", "80")}},
 		{"no version", []string{noVersionEnv}, []string{"-fonts", "standard"},
 			golden{version: "unknown", art: fakeArt("a", "-f", "standard", "-w", "80")}},
-		{"no font info", nil, []string{"-fonts", "noinfo"},
-			golden{font: "noinfo", info: "font_info: \"\"\nlayout_info: \"\"\n", art: fakeArt("a", "-f", "noinfo", "-w", "80")}},
 		{"not UTF-8", nil, []string{"-fonts", "cp437"}, golden{font: "cp437", art: "██┤"}},
 	}
 
@@ -555,7 +584,7 @@ func TestSlugify(t *testing.T) {
 
 func TestGetLayoutName(t *testing.T) {
 	for layout, want := range map[string]string{
-		"default": "default", "full": "full-width", "kern": "kerning", "smush": "smushing",
+		"default": "default", "full": "full-width", "kern": "kerning", "smush": "smushing", "ful": "",
 	} {
 		if got := getLayoutName(layout); got != want {
 			t.Errorf("getLayoutName(%q) = %q, want %q", layout, got, want)

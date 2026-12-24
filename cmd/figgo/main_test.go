@@ -3,9 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -186,4 +194,429 @@ func TestCLIConcurrentSubprocesses(t *testing.T) {
 	if len(outputsByInput) != len(inputs) {
 		t.Errorf("expected results for %d inputs, got %d", len(inputs), len(outputsByInput))
 	}
+}
+
+// runMainEnv makes the test binary behave as the figgo command. run reads
+// os.Args and pflag's global flag set, so each case needs a process of its own.
+const runMainEnv = "GO_TEST_RUN_FIGGO"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runMainEnv) == "1" {
+		main()
+		return
+	}
+	m.Run()
+}
+
+type cliResult struct {
+	stdout, stderr string
+	code           int
+}
+
+// runCLI runs figgo in dir. The caller's FIGGO_* variables are dropped, and
+// env is added.
+func runCLI(t *testing.T, dir string, env []string, args ...string) cliResult {
+	t.Helper()
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Under -cover the child writes its counters where the parent collects them.
+	coverDir := t.TempDir()
+	if f := flag.Lookup("test.gocoverdir"); f != nil && f.Value.String() != "" {
+		coverDir = f.Value.String()
+	}
+
+	cmd := exec.CommandContext(t.Context(), exe, args...)
+	cmd.Dir = dir
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(strings.ToUpper(kv), "FIGGO_")
+	})
+	// Without the GORACE setting, a race-built child sleeps for a second on exit.
+	cmd.Env = append(cmd.Env, runMainEnv+"=1", "GOCOVERDIR="+coverDir, "GORACE=atexit_sleep_ms=0")
+	cmd.Env = append(cmd.Env, env...)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	var exitErr *exec.ExitError
+	if err := cmd.Run(); err != nil && !errors.As(err, &exitErr) {
+		t.Fatalf("running figgo %q: %v", args, err)
+	}
+	return cliResult{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()}
+}
+
+// wantOutput checks a successful run: exact stdout, nothing on stderr, exit 0.
+func wantOutput(t *testing.T, got cliResult, stdout string) {
+	t.Helper()
+	if want := (cliResult{stdout: stdout}); got != want {
+		t.Errorf("got exit %d\nstdout:\n%s\nstderr:\n%s\nwant exit 0, empty stderr, stdout:\n%s",
+			got.code, got.stdout, got.stderr, stdout)
+	}
+}
+
+// wantFailure checks a failed run: exit code, empty stdout, stderr naming the problem.
+func wantFailure(t *testing.T, got cliResult, code int, stderr string) {
+	t.Helper()
+	if got.code != code || got.stdout != "" || !strings.Contains(got.stderr, stderr) {
+		t.Errorf("got exit %d\nstdout:\n%s\nstderr:\n%s\nwant exit %d, empty stdout, stderr containing %q",
+			got.code, got.stdout, got.stderr, code, stderr)
+	}
+}
+
+// oneLineFont returns a height-1 FIGfont that smushes equal characters.
+func oneLineFont(glyph func(r rune) string) string {
+	var sb strings.Builder
+	sb.WriteString("flf2a$ 1 1 8 1 0\n")
+	writeGlyph := func(r rune) { sb.WriteString(glyph(r) + "\x7f\x7f\n") }
+	for r := ' '; r <= '~'; r++ {
+		writeGlyph(r)
+	}
+	for _, r := range "ÄÖÜäöüß" {
+		writeGlyph(r)
+	}
+	return sb.String()
+}
+
+// boxedFont draws x as "|x| ", so each layout mode gives a different line.
+func boxedFont() string {
+	return oneLineFont(func(r rune) string {
+		if r == ' ' {
+			return "_ "
+		}
+		return "|" + string(r) + "| "
+	})
+}
+
+// markerFont draws every character as marker, to show which file was loaded.
+func markerFont(marker string) string {
+	return oneLineFont(func(rune) string { return marker })
+}
+
+// fontDir returns a new directory holding files, keyed by slash-separated path.
+func fontDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestCLIHelp(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{{"-h"}, {"--help"}, {"--help", "--version", "text"}} {
+		got := runCLI(t, t.TempDir(), nil, args...)
+		if got.code != 0 || !strings.Contains(got.stdout, "figgo [flags] <text>") {
+			t.Errorf("figgo %q: got exit %d, stdout:\n%s\nwant exit 0 and the usage line", args, got.code, got.stdout)
+		}
+		for _, name := range []string{
+			"font", "unknown-rune", "version", "help", "trim-whitespace", "width",
+			"full-width", "smush", "kern", "debug", "debug-file", "debug-pretty",
+		} {
+			if !strings.Contains(got.stdout+got.stderr, "--"+name) {
+				t.Errorf("figgo %q does not list --%s", args, name)
+			}
+		}
+	}
+}
+
+func TestCLIVersion(t *testing.T) {
+	t.Parallel()
+
+	want := "figgo version " + version + " (commit: " + commit + ", built: " + date + ")\n"
+	for _, args := range [][]string{{"-v"}, {"--version"}, {"-v", "text"}} {
+		wantOutput(t, runCLI(t, t.TempDir(), nil, args...), want)
+	}
+}
+
+func TestCLINoText(t *testing.T) {
+	t.Parallel()
+
+	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	got := runCLI(t, dir, nil, "-f", "boxed")
+	if got.code != 1 || !strings.Contains(got.stderr, "no text provided") {
+		t.Errorf("got exit %d, stderr:\n%s\nwant exit 1 and \"no text provided\"", got.code, got.stderr)
+	}
+	if !strings.Contains(got.stdout+got.stderr, "figgo [flags] <text>") {
+		t.Error("usage line not shown")
+	}
+}
+
+func TestCLIBadFlags(t *testing.T) {
+	t.Parallel()
+
+	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "--no-such-flag", "ab"), 2, "--no-such-flag")
+	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "--width", "wide", "ab"), 2, "--width")
+}
+
+// TestCLIBundledFonts runs the README's examples from the repository root. The
+// expected text is figlet 2.2.5's, with -d fonts.
+func TestCLIBundledFonts(t *testing.T) {
+	t.Parallel()
+
+	const standard = ` _   _      _ _         __        __         _     _ _ 
+| | | | ___| | | ___    \ \      / /__  _ __| | __| | |
+| |_| |/ _ \ | |/ _ \    \ \ /\ / / _ \| '__| |/ _` + "`" + ` | |
+|  _  |  __/ | | (_) |    \ V  V / (_) | |  | | (_| |_|
+|_| |_|\___|_|_|\___( )    \_/\_/ \___/|_|  |_|\__,_(_)
+                    |/                                 
+`
+	const slant = `    __  __     ____    
+   / / / /__  / / /___ 
+  / /_/ / _ \/ / / __ \
+ / __  /  __/ / / /_/ /
+/_/ /_/\___/_/_/\____/ 
+                       
+`
+
+	wantOutput(t, runCLI(t, projectRoot(), nil, "Hello, World!"), standard)
+	wantOutput(t, runCLI(t, projectRoot(), nil, "-f", "fonts/slant.flf", "Hello"), slant)
+}
+
+// TestCLIRender checks text, layout, width and rune options. Except where
+// marked, figlet 2.2.5 prints the same for the same arguments and font.
+func TestCLIRender(t *testing.T) {
+	t.Parallel()
+
+	const (
+		smushed = "|a|b| \n"
+		kerned  = "|a||b| \n"
+		full    = "|a| |b| \n"
+	)
+	// 26 letters smush to 53 columns, so 52 letters pass the default width of 80.
+	alphabet := "abcdefghijklmnopqrstuvwxyz"
+	wrapped80 := "|a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|t|u|v|w|x|y|z|a|b|c|d|e|f|g|h|i|j|k|l| \n" +
+		"|m|n|o|p|q|r|s|t|u|v|w|x|y|z| \n"
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"font default layout", []string{"ab"}, smushed},
+		{"several arguments", []string{"a", "b"}, "|a|_|b| \n"},
+		{"text after --", []string{"--", "-a"}, "|-|a| \n"},
+
+		{"-W", []string{"-W", "ab"}, full},
+		{"--full-width", []string{"--full-width", "ab"}, full}, // not in figlet
+		{"-k", []string{"-k", "ab"}, kerned},
+		{"--kern", []string{"--kern", "ab"}, kerned}, // not in figlet
+		{"-s", []string{"-s", "ab"}, smushed},
+		{"--smush", []string{"--smush", "ab"}, smushed}, // not in figlet
+
+		// figlet lets the last flag win. These are the orders where figgo agrees.
+		{"-s -k", []string{"-s", "-k", "ab"}, kerned},
+		{"-s -W", []string{"-s", "-W", "ab"}, full},
+		{"-k -W", []string{"-k", "-W", "ab"}, full},
+		{"-s -k -W", []string{"-s", "-k", "-W", "ab"}, full},
+
+		{"default width", []string{alphabet + alphabet}, wrapped80},
+		{"-w 0", []string{"-w", "0", alphabet + alphabet}, wrapped80},
+		{"-w 12", []string{"-w", "12", "ab cd ef"}, "|a|b| \n|c|d| \n|e|f| \n"},
+		{"--width", []string{"--width", "120", alphabet + "abc"}, // not in figlet
+			"|a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|t|u|v|w|x|y|z|a|b|c| \n"},
+
+		// Not in figlet from here on.
+		{"--trim-whitespace", []string{"--trim-whitespace", "-w", "12", "ab cd"}, "|a|b|\n|c|d|\n"},
+
+		{"unknown rune default", []string{"a☺b"}, "|a|?|b| \n"},
+		{"unknown rune empty", []string{"-u", "", "a☺b"}, "|a|?|b| \n"},
+		{"unknown rune literal", []string{"-u", "*", "a☺b"}, "|a|*|b| \n"},
+		{"unknown rune notation", []string{"--unknown-rune", "U+002A", "a☺b"}, "|a|*|b| \n"},
+	}
+
+	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			args := append([]string{"-f", "boxed.flf"}, tt.args...)
+			wantOutput(t, runCLI(t, dir, nil, args...), tt.want)
+		})
+	}
+}
+
+func TestCLIUnknownRuneErrors(t *testing.T) {
+	t.Parallel()
+
+	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "-u", "zz", "ab"), 1, "invalid rune format: zz")
+	// The replacement is not in the font either.
+	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "-u", "☻", "a☺b"), 1, "unsupported rune")
+}
+
+func TestCLIFontLookup(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		files []string // each file's font draws its own index
+		font  string   // passed with -f, or left out when empty
+		want  string
+	}{
+		{"path", []string{"sub/mini.flf"}, "sub/mini.flf", "0\n"},
+		{"path without extension", []string{"sub/mini.flf"}, "sub/mini", "0\n"},
+		{"path to a file without extension", []string{"sub/mini"}, "sub/mini", "0\n"},
+		{"name in fonts/", []string{"fonts/mini.flf"}, "mini", "0\n"},
+		{"default is standard", []string{"fonts/mini.flf", "fonts/standard.flf"}, "", "1\n"},
+		{"exact name first", []string{"fonts/mini.flf", "mini.flf", "mini"}, "mini", "2\n"},
+		{"added extension before fonts/", []string{"fonts/mini.flf", "mini.flf"}, "mini", "1\n"},
+		{"path with extension ignores fonts/", []string{"fonts/mini.flf", "mini.flf"}, "mini.flf", "1\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			files := make(map[string]string)
+			for i, name := range tt.files {
+				files[name] = markerFont(strconv.Itoa(i))
+			}
+			args := []string{"x"}
+			if tt.font != "" {
+				args = []string{"--font", tt.font, "x"}
+			}
+			wantOutput(t, runCLI(t, fontDir(t, files), nil, args...), tt.want)
+		})
+	}
+}
+
+func TestCLIFontErrors(t *testing.T) {
+	t.Parallel()
+
+	dir := fontDir(t, map[string]string{"broken.flf": "not a font\n"})
+	wantFailure(t, runCLI(t, dir, nil, "-f", "no-such-font", "ab"), 1, "no-such-font")
+	wantFailure(t, runCLI(t, dir, nil, "-f", "no-such-font.flf", "ab"), 1, "no-such-font.flf")
+	wantFailure(t, runCLI(t, dir, nil, "-f", "broken", "ab"), 1, "Error parsing font")
+}
+
+// checkJSONTrace checks that trace is JSON Lines holding one whole session.
+func checkJSONTrace(t *testing.T, trace string) {
+	t.Helper()
+
+	var events []string
+	sessions := make(map[string]bool)
+	for line := range strings.Lines(trace) {
+		var evt struct {
+			SessionID string `json:"session_id"`
+			Phase     string `json:"phase"`
+			Event     string `json:"event"`
+		}
+		if err := json.Unmarshal([]byte(line), &evt); err != nil {
+			t.Fatalf("trace line is not JSON: %v\n%s", err, line)
+		}
+		events = append(events, evt.Phase+"/"+evt.Event)
+		sessions[evt.SessionID] = true
+	}
+	checkTraceEvents(t, events)
+	if len(sessions) != 1 {
+		t.Errorf("trace has %d session ids, want 1", len(sessions))
+	}
+}
+
+// checkPrettyTrace checks that trace is in the pretty format and holds one
+// whole session.
+func checkPrettyTrace(t *testing.T, trace string) {
+	t.Helper()
+
+	var events []string
+	for _, m := range regexp.MustCompile(`(?m)^\[[^\]]+\] \[(\w+/\w+)\] session=`).FindAllStringSubmatch(trace, -1) {
+		events = append(events, m[1])
+	}
+	checkTraceEvents(t, events)
+}
+
+func checkTraceEvents(t *testing.T, events []string) {
+	t.Helper()
+	if len(events) == 0 || events[0] != "session/Start" || events[len(events)-1] != "session/End" ||
+		!slices.Contains(events, "render/Start") {
+		t.Errorf("trace events = %q, want a session from Start to End around a render", events)
+	}
+}
+
+func TestCLIDebug(t *testing.T) {
+	t.Parallel()
+
+	const traceFile = "trace.log"
+	noTrace := func(t *testing.T, trace string) {
+		t.Helper()
+		if trace != "" {
+			t.Errorf("got a trace with debug off:\n%s", trace)
+		}
+	}
+
+	tests := []struct {
+		name   string
+		env    []string
+		args   []string
+		toFile bool // the trace goes to traceFile, not stderr
+		check  func(*testing.T, string)
+	}{
+		{"--debug", nil, []string{"--debug"}, false, checkJSONTrace},
+		{"--debug pretty", nil, []string{"--debug", "--debug-pretty"}, false, checkPrettyTrace},
+		{"--debug pretty from env", []string{"FIGGO_DEBUG_PRETTY=1"}, []string{"--debug"}, false, checkPrettyTrace},
+		{"--debug-file", nil, []string{"--debug-file", traceFile}, true, checkJSONTrace},
+		{"--debug-file pretty", nil, []string{"--debug-file", traceFile, "--debug-pretty"}, true, checkPrettyTrace},
+		{"--debug and --debug-file", nil, []string{"--debug", "--debug-file", traceFile}, true, checkJSONTrace},
+		{"FIGGO_DEBUG=1", []string{"FIGGO_DEBUG=1"}, nil, false, checkJSONTrace},
+		{"FIGGO_DEBUG=1 pretty", []string{"FIGGO_DEBUG=1"}, []string{"--debug-pretty"}, false, checkPrettyTrace},
+		{"FIGGO_DEBUG=1 and --debug-file", []string{"FIGGO_DEBUG=1"}, []string{"--debug-file", traceFile}, true, checkJSONTrace},
+		{"FIGGO_DEBUG=0", []string{"FIGGO_DEBUG=0"}, nil, false, noTrace},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+			got := runCLI(t, dir, tt.env, append(tt.args, "-f", "boxed", "ab")...)
+
+			trace := got.stderr
+			if tt.toFile {
+				data, err := os.ReadFile(filepath.Join(dir, traceFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+				trace = string(data)
+			} else {
+				got.stderr = ""
+			}
+			wantOutput(t, got, "|a|b| \n")
+			tt.check(t, trace)
+		})
+	}
+}
+
+func TestCLIDebugUnwritableFile(t *testing.T) {
+	t.Parallel()
+
+	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	path := filepath.Join("no-such-dir", "trace.log")
+	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "--debug-file", path, "ab"), 1, "Error setting up debug")
+}
+
+// TestCLIDebugAfterRenderError checks that a failed render still leaves a
+// whole trace.
+func TestCLIDebugAfterRenderError(t *testing.T) {
+	t.Parallel()
+
+	dir := fontDir(t, map[string]string{"boxed.flf": boxedFont()})
+	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "--debug-file", "trace.log", "-u", "☻", "☺"), 1, "unsupported rune")
+
+	trace, err := os.ReadFile(filepath.Join(dir, "trace.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkJSONTrace(t, string(trace))
 }

@@ -32,8 +32,8 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Keys are immutable and the first job to finish saves, so jobs that
-          # compile a lot need a key of their own. The hashed files set it.
+          # The first job to finish saves the default key, with little in it.
+          # Hashing a second file gives this job a cache of its own.
           cache-dependency-path: |
             go.sum
             .golangci.yml
@@ -79,7 +79,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Own cache key, as in the ci job. This file holds the platform list.
+          # A cache of its own, as in the ci job.
           cache-dependency-path: |
             go.sum
             .github/workflows/ci.yml

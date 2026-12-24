@@ -157,6 +157,84 @@ func TestPrettySink(t *testing.T) {
 	}
 }
 
+// TestPrettySinkEvents pins the text of every event that figgo emits.
+func TestPrettySinkEvents(t *testing.T) {
+	tests := []struct {
+		phase, event string
+		data         interface{}
+		want         string
+	}{
+		{"session", "Start", map[string]interface{}{"version": "1.0"}, "  version: 1.0\n"},
+		{"session", "End", map[string]int64{"elapsed_ms": 12}, "  elapsed_ms: 12\n"},
+		{"api", "LayoutMerge", LayoutMergeData{
+			RequestedLayout: 64, FontDefaults: 143, InjectedRules: 15, FinalLayout: 128, FinalSmushMode: 129,
+			Rationale: "font rules",
+		}, "  requested: 0x40, font_defaults: 0x8F\n" +
+			"  injected_rules: 0x0F, final: 0x80\n" +
+			"  final_smush_mode: 0x81\n" +
+			"  rationale: font rules\n"},
+		{"render", "Start", RenderStartData{
+			Text: "a\nb", TextLength: 3, CharHeight: 6, Hardblank: '$', WidthLimit: 79, PrintDir: 0,
+			SmushMode: 129, SmushRules: []string{"SMSmush", "Equal"},
+		}, "  text: \"a\\nb\" (length: 3)\n" +
+			"  char_height: 6, hardblank: '$' (0x24)\n" +
+			"  width_limit: 79, print_dir: LTR\n" +
+			"  smush_mode: 0x81 (SMSmush|Equal)\n"},
+		{"render", "Start", RenderStartData{
+			Text: "", CharHeight: 1, Hardblank: 0x7F, WidthLimit: 9, PrintDir: 1, SmushRules: []string{"None"},
+		}, "  text: \"\" (length: 0)\n" +
+			"  char_height: 1, hardblank: 0x7F\n" +
+			"  width_limit: 9, print_dir: RTL\n" +
+			"  smush_mode: 0x00 (None)\n"},
+		{"render", "Glyph", GlyphData{Index: 2, Rune: 'a', Width: 7}, "  index: 2, rune: 'a' (0x61), width: 7\n"},
+		{"render", "Glyph", GlyphData{Index: 3, Rune: ' ', Width: 4, SpaceGlyph: true},
+			"  index: 3, rune: ' ' (0x20), width: 4\n  space_glyph: true\n"},
+		{"render", "SmushAmountRow", SmushAmountRowData{
+			GlyphIdx: 1, Row: 2, LineBoundaryIdx: 8, CharBoundaryIdx: 3, Ch1: 0, Ch2: '/',
+			AmountBefore: 4, AmountAfter: 5, Reason: "ch1_null",
+		}, "  glyph: 1, row: 2\n" +
+			"  boundaries: line=8 (NUL), char=3 ('/' (0x2F))\n" +
+			"  amount: 4 ch1_null → 5\n"},
+		{"render", "SmushAmountRow", SmushAmountRowData{
+			GlyphIdx: 1, Row: 2, LineBoundaryIdx: 8, CharBoundaryIdx: 3, Ch1: '~', Ch2: 'é',
+			AmountBefore: 4, AmountAfter: 4, Reason: "none", RTL: true,
+		}, "  glyph: 1, row: 2\n" +
+			"  boundaries: line=8 ('~' (0x7E)), char=3 (0xE9)\n" +
+			"  amount: 4 none → 4\n" +
+			"  direction: RTL\n"},
+		{"render", "SmushDecision", SmushDecisionData{Row: 1, Col: 9, Lch: '/', Rch: '\\', Result: '|', Rule: "bigx"},
+			"  position: row=1, col=9\n" +
+				"  characters: '/' (0x2F) + '\\' (0x5C) → '|' (0x7C)\n" +
+				"  rule: bigx\n"},
+		{"render", "RowAppend", RowAppendData{Row: 1, StartPos: 2, CharCount: 3, EndBefore: 4, EndAfter: 7},
+			"  row: 1, start_pos: 2, char_count: 3\n  end: 4 → 7\n"},
+		{"render", "Split", SplitData{Reason: "width", FSMPrev: 1, FSMNext: 2, OutlineLen: 30, Position: 4},
+			"  reason: width, position: 4\n  fsm: 1 → 2, outline_len: 30\n"},
+		{"render", "Flush", FlushData{LineNumber: -1, RowLengthsBefore: []int{5, 6}, RowLengthsAfter: []int{0, 0}},
+			"  line_number: -1\n  row_lengths_before: [5 6]\n  row_lengths_after: [0 0]\n"},
+		{"render", "End", RenderEndData{TotalLines: 6, TotalRunes: 40, TotalGlyphs: 3, ElapsedMs: 1, BytesWritten: 46},
+			"  total_lines: 6, total_runes: 40, total_glyphs: 3\n  elapsed_ms: 1, bytes_written: 46\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.phase+"/"+tt.event, func(t *testing.T) {
+			var buf bytes.Buffer
+			sink := NewPrettySink(&buf)
+			event := Event{Timestamp: "2025-01-01T00:00:00Z", SessionID: "abc123", Phase: tt.phase, Event: tt.event, Data: tt.data}
+			if err := sink.Write(&event); err != nil {
+				t.Fatal(err)
+			}
+			if err := sink.Close(); err != nil {
+				t.Fatal(err)
+			}
+			want := "[2025-01-01T00:00:00Z] [" + tt.phase + "/" + tt.event + "] session=abc123\n" + tt.want
+			if got := buf.String(); got != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestFormatSmushRules(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -200,7 +278,11 @@ func TestClassifySmushRule(t *testing.T) {
 		{"universal", 'A', 'B', 'B', 128, "universal"},
 		{"equal", 'X', 'X', 'X', 128 | 1, "equal"},
 		{"underscore", '_', '|', '|', 128 | 2, "underscore"},
-		{"hierarchy", '|', '/', '|', 128 | 4, "hierarchy"},
+		{"hierarchy", '|', '/', '/', 128 | 4, "hierarchy"},
+		{"hierarchy keeps left", '>', '[', '>', 128 | 4, "hierarchy"},
+		{"hierarchy with earlier class kept", '|', '/', '|', 128 | 4, "unknown"},
+		{"hierarchy within one class", '/', '\\', '\\', 128 | 4, "unknown"},
+		{"hierarchy with other character", 'A', '|', '|', 128 | 4, "unknown"},
 		{"pair", '[', ']', '|', 128 | 8, "pair"},
 		{"bigx slash", '/', '\\', '|', 128 | 16, "bigx"},
 		{"bigx backslash", '\\', '/', 'Y', 128 | 16, "bigx"},

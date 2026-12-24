@@ -121,7 +121,7 @@ func isUnderscoreBorder(r rune) bool {
 }
 
 // hierarchyClass returns the hierarchy class for a rune, or -1 if not a hierarchy character.
-// Higher class = stronger. Class 0 is strongest ('|'), class 4 is weakest ('<>').
+// Classes are numbered in the order the FIGfont spec lists them, from 0 ('|') to 5 ('<>').
 func hierarchyClass(r rune) int {
 	switch r {
 	case '|':
@@ -141,18 +141,18 @@ func hierarchyClass(r rune) int {
 	}
 }
 
-// isHierarchySmush checks if the result follows hierarchy smushing rules.
+// isHierarchySmush checks if the result follows hierarchy smushing rules:
+// of two characters from different classes, the one from the later class is kept.
 func isHierarchySmush(lch, rch, result rune) bool {
-	resultClass := hierarchyClass(result)
-	if resultClass < 0 {
-		return false
-	}
 	lClass := hierarchyClass(lch)
 	rClass := hierarchyClass(rch)
-	// Result must match one of the input characters' class,
-	// and that character must be from a stronger (lower number) class than the other
-	return (resultClass == lClass && lClass < rClass) ||
-		(resultClass == rClass && rClass < lClass)
+	if lClass < 0 || rClass < 0 || lClass == rClass {
+		return false
+	}
+	if lClass > rClass {
+		return result == lch
+	}
+	return result == rch
 }
 
 // isPairSmush checks if the characters form an opposite pair.

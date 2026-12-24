@@ -239,3 +239,130 @@ func TestFontCacheIgnoresStoredName(t *testing.T) {
 		t.Errorf("ParseFont: Name = %q, want it empty", parsed.Name)
 	}
 }
+
+// statsFixture writes two fonts and an invalid one to a directory, and returns
+// the two ways to request them from a cache by name. An unknown name is a read
+// error for load and empty input for parse.
+func statsFixture(t *testing.T) (load, parse func(c *FontCache, name string) error) {
+	t.Helper()
+	contents := map[string][]byte{"bad": []byte("not a font")}
+	for name, src := range map[string]string{"a": "fonts/small.flf", "b": "fonts/slant.flf"} {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents[name] = data
+	}
+	dir := t.TempDir()
+	for name, data := range contents {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	load = func(c *FontCache, name string) error {
+		_, err := c.LoadFont(filepath.Join(dir, name))
+		return err
+	}
+	parse = func(c *FontCache, name string) error {
+		_, err := c.ParseFont(contents[name])
+		return err
+	}
+	return load, parse
+}
+
+func TestFontCacheStats(t *testing.T) {
+	load, parse := statsFixture(t)
+	const restart = "restart" // new cache and counters, same disk directory
+
+	tests := []struct {
+		name    string
+		maxSize int
+		disk    bool
+		steps   []string
+		hits    uint64
+		misses  uint64
+		hitRate float64
+	}{
+		{name: "cold", maxSize: 2, steps: []string{"a"}, misses: 1},
+		{name: "cold with disk", maxSize: 2, disk: true, steps: []string{"a"}, misses: 1},
+		{name: "warm", maxSize: 2, steps: []string{"a", "a"}, hits: 1, misses: 1, hitRate: 50},
+		{name: "two cold, two warm", maxSize: 2, steps: []string{"a", "b", "a", "b"}, hits: 2, misses: 2, hitRate: 50},
+		{name: "evicted", maxSize: 1, steps: []string{"a", "b", "a"}, misses: 3},
+		{name: "evicted, still on disk", maxSize: 1, disk: true, steps: []string{"a", "b", "a", "b"}, hits: 2, misses: 2, hitRate: 50},
+		{name: "disk after restart", maxSize: 2, disk: true, steps: []string{"a", restart, "a"}, hits: 1, hitRate: 100},
+		{name: "disk, then memory", maxSize: 2, disk: true, steps: []string{"a", restart, "a", "a", "b"}, hits: 2, misses: 1, hitRate: 200.0 / 3},
+		{name: "parse error", maxSize: 2, steps: []string{"bad", "bad"}, misses: 2},
+		{name: "parse error with disk", maxSize: 2, disk: true, steps: []string{"bad"}, misses: 1},
+		{name: "read error", maxSize: 2, steps: []string{"missing"}, misses: 1},
+	}
+
+	for _, tt := range tests {
+		for method, get := range map[string]func(*FontCache, string) error{"LoadFont": load, "ParseFont": parse} {
+			t.Run(tt.name+"/"+method, func(t *testing.T) {
+				var opts []CacheOption
+				if tt.disk {
+					opts = append(opts, WithDiskCache(DiskCacheConfig{Dir: t.TempDir()}))
+				}
+				c := NewFontCache(tt.maxSize, opts...)
+				for i, step := range tt.steps {
+					if step == restart {
+						c = NewFontCache(tt.maxSize, opts...)
+						continue
+					}
+					wantErr := step == "bad" || step == "missing"
+					if err := get(c, step); (err != nil) != wantErr {
+						t.Fatalf("step %d (%s): err = %v, want error: %v", i, step, err, wantErr)
+					}
+				}
+
+				stats := c.Stats()
+				if stats.Hits != tt.hits || stats.Misses != tt.misses {
+					t.Errorf("hits, misses = %d, %d; want %d, %d", stats.Hits, stats.Misses, tt.hits, tt.misses)
+				}
+				if diff := stats.HitRate() - tt.hitRate; diff < -0.001 || diff > 0.001 {
+					t.Errorf("HitRate() = %v, want %v", stats.HitRate(), tt.hitRate)
+				}
+			})
+		}
+	}
+}
+
+// TestFontCacheStatsCountEveryCall checks that concurrent calls each count once,
+// whichever way they end.
+func TestFontCacheStatsCountEveryCall(t *testing.T) {
+	load, parse := statsFixture(t)
+	const (
+		goroutines = 8
+		rounds     = 50
+	)
+	names := []string{"a", "b", "bad"}
+
+	for _, withDisk := range []bool{false, true} {
+		t.Run("disk="+strconv.FormatBool(withDisk), func(t *testing.T) {
+			var opts []CacheOption
+			if withDisk {
+				opts = append(opts, WithDiskCache(DiskCacheConfig{Dir: t.TempDir()}))
+			}
+			c := NewFontCache(2, opts...) // too small for all the keys, so entries are evicted
+			var wg sync.WaitGroup
+			for g := 0; g < goroutines; g++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for i := 0; i < rounds; i++ {
+						name := names[(g+i)%len(names)]
+						_ = load(c, name) // errors are expected for "bad" and count as misses
+						_ = parse(c, name)
+					}
+				}()
+			}
+			wg.Wait()
+
+			stats := c.Stats()
+			if got, want := stats.Hits+stats.Misses, uint64(goroutines*rounds*2); got != want {
+				t.Errorf("hits + misses = %d + %d = %d, want one per call: %d", stats.Hits, stats.Misses, got, want)
+			}
+		})
+	}
+}

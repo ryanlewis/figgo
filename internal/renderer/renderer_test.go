@@ -446,80 +446,32 @@ func TestAddChar(t *testing.T) {
 	}
 }
 
-func TestOutputToString(t *testing.T) {
+func TestRenderWritesRows(t *testing.T) {
 	tests := []struct {
 		name  string
-		state *renderState
+		glyph []string
+		trim  bool
 		want  string
 	}{
+		{name: "single line", glyph: []string{"Hello"}, want: "Hello"},
 		{
-			name: "empty output",
-			state: &renderState{
-				charHeight: 0,
-				outputLine: [][]rune{},
-			},
-			want: "",
+			name:  "multiple lines with hardblank replacement",
+			glyph: []string{"A$B", "C$D", "E$F"},
+			want:  "A B\nC D\nE F",
 		},
-		{
-			name: "single line",
-			state: &renderState{
-				charHeight: 1,
-				outputLine: [][]rune{
-					[]rune("Hello"),
-				},
-				rowLengths: []int{5},
-				hardblank:  '$',
-			},
-			want: "Hello",
-		},
-		{
-			name: "multiple lines with hardblank replacement",
-			state: &renderState{
-				charHeight: 3,
-				outputLine: [][]rune{
-					[]rune("A$B"),
-					[]rune("C$D"),
-					[]rune("E$F"),
-				},
-				rowLengths: []int{3, 3, 3},
-				hardblank:  '$',
-			},
-			want: "A B\nC D\nE F",
-		},
-		{
-			name: "trim whitespace enabled",
-			state: &renderState{
-				charHeight: 2,
-				outputLine: [][]rune{
-					[]rune("ABC   "),
-					[]rune("DEF   "),
-				},
-				rowLengths:     []int{6, 6},
-				hardblank:      '$',
-				trimWhitespace: true,
-			},
-			want: "ABC\nDEF",
-		},
-		{
-			name: "partial row lengths",
-			state: &renderState{
-				charHeight: 2,
-				outputLine: [][]rune{
-					[]rune("ABCDEFGH"),
-					[]rune("12345678"),
-				},
-				rowLengths: []int{3, 5},
-				hardblank:  '$',
-			},
-			want: "ABC\n12345",
-		},
+		{name: "trim whitespace enabled", glyph: []string{"ABC   ", "DEF   "}, trim: true, want: "ABC\nDEF"},
+		{name: "rows of different lengths", glyph: []string{"ABC", "12345"}, want: "ABC\n12345"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.state.outputToString()
+			font := &parser.Font{Height: len(tt.glyph), Hardblank: '$', Characters: map[rune][]string{'a': tt.glyph}}
+			got, err := Render("a", font, &Options{TrimWhitespace: tt.trim})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if got != tt.want {
-				t.Errorf("outputToString() = %q, want %q", got, tt.want)
+				t.Errorf("Render() = %q, want %q", got, tt.want)
 			}
 		})
 	}

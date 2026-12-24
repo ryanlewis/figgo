@@ -137,7 +137,6 @@ func (state *renderState) handleNewline(charIdx int) {
 	}
 	state.wordbreakmode = 0
 	state.inputCount = 0
-	state.lastWordBreak = -1
 }
 
 // emitSplit emits a split debug event.
@@ -172,7 +171,7 @@ func (state *renderState) processChar(r rune, charIdx int, font *parser.Font, op
 		// Use unpadded row-0 width (matches figlet's currcharwidth)
 		glyphWidth := font.CharacterWidths[r]
 		if glyphWidth == 0 && len(glyph) > 0 {
-			glyphWidth = getCachedRuneCount(glyph[0])
+			glyphWidth = utf8.RuneCountInString(glyph[0])
 		}
 
 		if state.addChar(glyph, glyphWidth) {
@@ -214,7 +213,7 @@ func (state *renderState) emitGlyphEvent(r rune, glyph []string) {
 	}
 	glyphWidth := 0
 	if len(glyph) > 0 {
-		glyphWidth = getCachedRuneCount(glyph[0])
+		glyphWidth = utf8.RuneCountInString(glyph[0])
 	}
 	state.debug.Emit("render", "Glyph", debug.GlyphData{
 		Index:        state.inputCount,
@@ -233,9 +232,6 @@ func (state *renderState) recordSuccess(r rune) {
 		state.inputBuffer[state.inputCount] = r
 	}
 
-	if r == ' ' {
-		state.lastWordBreak = state.inputCount
-	}
 	state.inputCount++
 
 	state.updateFSMSuccess(r)
@@ -511,7 +507,7 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 	case len(glyphWidth) > 0 && glyphWidth[0] > 0:
 		state.currentCharWidth = glyphWidth[0]
 	case len(glyph) > 0:
-		state.currentCharWidth = getCachedRuneCount(glyph[0])
+		state.currentCharWidth = utf8.RuneCountInString(glyph[0])
 	default:
 		state.currentCharWidth = 0
 	}
@@ -657,115 +653,6 @@ func (state *renderState) emitRowAppend(row, startPos, charCount, endBefore, end
 		EndBefore: endBefore,
 		EndAfter:  endAfter,
 	})
-}
-
-// writeTo writes the rendered output directly to an io.Writer.
-// This avoids allocating a string for the entire output.
-//
-// Buffer Management Strategy:
-// 1. Uses a pooled byte buffer for UTF-8 encoding
-// 2. Processes each row independently
-// 3. Replaces hardblanks with spaces during output
-// 4. Optionally trims trailing whitespace per row
-// 5. Flushes buffer when approaching capacity (>250 bytes)
-//
-// The function minimizes memory allocations by:
-// - Reusing a single byte buffer across all rows
-// - Writing directly to the io.Writer in chunks
-// - Using utf8.AppendRune for efficient rune encoding
-//
-// Row Processing:
-// - Uses row-specific lengths (rowLengths[i]) for accurate content
-// - Trims trailing spaces if trimWhitespace is enabled
-// - Preserves internal spaces for ASCII art alignment
-func (state *renderState) writeTo(w io.Writer) error {
-	if state.charHeight == 0 {
-		return nil
-	}
-
-	// Get buffer from pool for UTF-8 encoding
-	buf := acquireWriteBuffer()
-	defer releaseWriteBuffer(buf)
-
-	// Ensure buffer has reasonable capacity
-	if cap(buf) < 256 {
-		buf = make([]byte, 0, 256)
-	}
-
-	for i, line := range state.outputLine {
-		var err error
-		buf, err = state.writeRow(w, buf, line[:state.rowLengths[i]])
-		if err != nil {
-			return err
-		}
-
-		// Write newline between lines (but not after last line)
-		if i < len(state.outputLine)-1 {
-			if _, err := w.Write([]byte{'\n'}); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// writeRow writes a single row of output to w, replacing hardblanks and optionally trimming.
-// It reuses buf for UTF-8 encoding and returns the (possibly reallocated) buffer.
-func (state *renderState) writeRow(w io.Writer, buf []byte, actualLine []rune) ([]byte, error) {
-	lastNonSpace := len(actualLine) - 1
-	if state.trimWhitespace {
-		for lastNonSpace >= 0 && actualLine[lastNonSpace] == ' ' {
-			lastNonSpace--
-		}
-	}
-
-	buf = buf[:0]
-	for j := 0; j <= lastNonSpace; j++ {
-		r := actualLine[j]
-		if r == state.hardblank {
-			r = ' '
-		}
-		buf = utf8.AppendRune(buf, r)
-
-		if len(buf) > 250 {
-			if _, err := w.Write(buf); err != nil {
-				return buf, err
-			}
-			buf = buf[:0]
-		}
-	}
-
-	if len(buf) > 0 {
-		if _, err := w.Write(buf); err != nil {
-			return buf, err
-		}
-	}
-
-	return buf, nil
-}
-
-// outputToString converts the output lines to a final string.
-//
-// Deprecated: Use writeTo for better performance.
-func (state *renderState) outputToString() string {
-	var sb strings.Builder
-	// Pre-calculate capacity
-	maxWidth := 0
-	for _, rowLen := range state.rowLengths {
-		if rowLen > maxWidth {
-			maxWidth = rowLen
-		}
-	}
-	sb.Grow(calculateBuilderCapacity(state.charHeight, maxWidth))
-
-	// Use writeTo to avoid duplication
-	// strings.Builder's Write never returns an error, but check to satisfy linter
-	if err := state.writeTo(&sb); err != nil {
-		// This should never happen with strings.Builder, but handle gracefully
-		return ""
-	}
-	return sb.String()
 }
 
 // lineEmpty reports whether no row of the current line holds anything. The
@@ -933,7 +820,6 @@ func (state *renderState) resetLine() {
 
 	// Reset input line tracking
 	state.inputCount = 0
-	state.lastWordBreak = -1
 }
 
 // renderCharacterRange renders a specific range of characters from inputBuffer.
@@ -1062,17 +948,8 @@ func (state *renderState) splitLine(font *parser.Font, opts *Options) bool {
 
 		// Set inputCount to actual rendered count
 		state.inputCount = renderedCount
-
-		// Recompute lastWordBreak only within rendered range
-		state.lastWordBreak = -1
-		for i := 0; i < state.inputCount; i++ {
-			if state.inputBuffer[i] == ' ' {
-				state.lastWordBreak = i
-			}
-		}
 	} else {
 		state.inputCount = 0
-		state.lastWordBreak = -1
 	}
 
 	return true

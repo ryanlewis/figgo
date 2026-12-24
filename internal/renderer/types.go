@@ -78,7 +78,6 @@ type renderState struct {
 	inputCount        int // Count of characters in input buffer
 	textLen           int // Length of the input text, for sizing rows
 	lineRunes         int // Total size of the outputLine rows
-	lastWordBreak     int // Position of last space/word boundary in inputBuffer
 	wordbreakmode     int // State machine for line breaking
 
 	// rune field (4 bytes)

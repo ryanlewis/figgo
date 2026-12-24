@@ -228,7 +228,7 @@ func (state *renderState) smushAmount() int {
 
 		var rowResult smushRowResult
 		if state.right2left != 0 {
-			runeBuffer, rowResult = state.smushAmountRTL(row, runeBuffer, maxSmush)
+			runeBuffer, rowResult = state.smushAmountRTL(row, runeBuffer)
 		} else {
 			runeBuffer, rowResult = state.smushAmountLTR(row, runeBuffer)
 		}
@@ -281,7 +281,7 @@ func (state *renderState) adjustSmushAmount(r smushRowResult) (int, string) {
 }
 
 // smushAmountRTL calculates the overlap for a single row in RTL mode.
-func (state *renderState) smushAmountRTL(row int, runeBuffer []rune, _ int) ([]rune, smushRowResult) {
+func (state *renderState) smushAmountRTL(row int, runeBuffer []rune) ([]rune, smushRowResult) {
 	var r smushRowResult
 
 	// Find rightmost non-space in current character

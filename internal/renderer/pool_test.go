@@ -24,7 +24,6 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		right2left:           1,
 		smushMode:            SMSmush,
 		inputCount:           5,
-		lastWordBreak:        4,
 		wordbreakmode:        1,
 		hardblank:            '#',
 		trimWhitespace:       true,
@@ -48,7 +47,6 @@ func TestRenderStateResetClearsPerRenderFields(t *testing.T) {
 		charHeight:      4,
 		hardblank:       '$',
 		outlineLenLimit: defaultOutlineLimit,
-		lastWordBreak:   -1,
 		textLen:         2,
 		lineRunes:       6, // the row kept above
 	}

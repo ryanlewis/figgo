@@ -4,6 +4,8 @@ import (
 	"errors"
 
 	"github.com/ryanlewis/figgo/internal/debug"
+	"github.com/ryanlewis/figgo/internal/parser"
+	"github.com/ryanlewis/figgo/internal/renderer"
 )
 
 // Font represents an immutable FIGfont that can be safely shared across goroutines.
@@ -63,14 +65,19 @@ func (f *Font) Glyph(r rune) ([]string, bool) {
 
 // Common errors returned by the figgo package
 var (
-	// ErrUnknownFont is returned when a requested font cannot be found
+	// ErrUnknownFont is returned when Render or RenderTo is given a nil font
 	ErrUnknownFont = errors.New("unknown font")
 
-	// ErrUnsupportedRune is returned when a rune is not supported by the font
-	ErrUnsupportedRune = errors.New("unsupported rune")
+	// ErrUnsupportedRune is matched by the error from Render and RenderTo when the
+	// font has no glyph for a rune, nor for its replacement (see WithUnknownRune)
+	ErrUnsupportedRune = renderer.ErrUnsupportedRune
 
-	// ErrBadFontFormat is returned when a font file has an invalid format
-	ErrBadFontFormat = errors.New("bad font format")
+	// ErrBadFontFormat is matched by every error that is the font's fault. That is
+	// any error from parsing or loading a font that is not a valid FIGfont, or is a
+	// ZIP archive that is damaged, too large or without a font. It is also the error
+	// from Render and RenderTo when the font needs too much space for one line.
+	// Errors from reading a font, such as a missing file, do not match it.
+	ErrBadFontFormat = parser.ErrBadFormat
 )
 
 // WithLayout sets the layout mode for rendering, overriding the font's default.

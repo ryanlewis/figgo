@@ -65,10 +65,12 @@ const (
 // ErrLayoutConflict is returned when multiple fitting modes are set simultaneously
 var ErrLayoutConflict = errors.New("layout conflict: multiple fitting modes set")
 
-// ErrInvalidOldLayout is returned when OldLayout is outside the valid range (-1..63)
+// ErrInvalidOldLayout is returned when OldLayout is outside the valid range (-1..63).
+// If that is because of a font's header, the error also matches ErrBadFontFormat.
 var ErrInvalidOldLayout = errors.New("invalid OldLayout: must be in range -1..63")
 
-// ErrInvalidFullLayout is returned when FullLayout is outside the valid range (0..32767)
+// ErrInvalidFullLayout is not returned at present. FullLayout values outside the
+// valid range (0..32767) are accepted, as in figlet, and their extra bits ignored.
 var ErrInvalidFullLayout = errors.New("invalid FullLayout: must be in range 0..32767")
 
 // AxisMode represents the fitting mode for horizontal or vertical axis

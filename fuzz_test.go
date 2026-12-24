@@ -3,6 +3,7 @@ package figgo
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"math"
 	"runtime"
 	"strings"
@@ -266,6 +267,9 @@ func FuzzParseFontBytes(f *testing.F) {
 			t.Errorf("ParseFontBytes allocated %d bytes for %d, want at most %d", alloc, len(data), limit)
 		}
 		if err != nil {
+			if !errors.Is(err, ErrBadFontFormat) {
+				t.Errorf("ParseFontBytes failed with %v, which does not match ErrBadFontFormat", err)
+			}
 			return
 		}
 		if entry, err := encodeFont(font); err != nil {

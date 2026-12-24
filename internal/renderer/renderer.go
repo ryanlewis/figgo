@@ -504,14 +504,16 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 		state.currentCharWidth = 0
 	}
 
+	// The amount is negative when a row reaches past the first one. As in
+	// figlet, left to right, the glyph then needs that much more room to fit.
 	smushAmt := state.smushAmount()
-	if smushAmt < 0 {
-		smushAmt = 0
+	if state.right2left != 0 {
+		smushAmt = max(smushAmt, 0)
 	}
-
 	if state.outlineLen+state.currentCharWidth-smushAmt > state.outlineLenLimit {
 		return false
 	}
+	smushAmt = max(smushAmt, 0)
 
 	for row := 0; row < state.charHeight; row++ {
 		rowRunes := state.decodeRow(glyph[row])

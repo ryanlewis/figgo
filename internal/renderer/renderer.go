@@ -622,6 +622,12 @@ func (state *renderState) addCharRowLTR(row int, rowRunes []rune, smushAmt int) 
 			column = 0
 		}
 
+		if column > end {
+			// The row ends before the overlap. As in figlet, what falls past
+			// its end is lost, rather than leaving a gap in the row.
+			break
+		}
+
 		var existing rune
 		if column < end {
 			existing = state.outputLine[row][column]
@@ -864,7 +870,7 @@ func (state *renderState) flushLine() {
 		buf = buf[:0] // Reset buffer
 		for j := 0; j <= lastNonSpace; j++ {
 			r := actualLine[j]
-			if r == state.hardblank {
+			if r == state.hardblank || r == 0 { // a font file can hold a NUL
 				r = ' '
 			}
 			// Append rune to buffer

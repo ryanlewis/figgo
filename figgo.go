@@ -413,6 +413,8 @@ func convertParserFont(pf *parser.Font) (*Font, error) {
 		Baseline:       pf.Baseline,
 		MaxLen:         pf.MaxLength,
 		OldLayout:      pf.OldLayout,
+		fullLayout:     pf.FullLayout,
+		fullLayoutSet:  pf.FullLayoutSet,
 		PrintDirection: pf.PrintDirection,
 		CommentLines:   pf.CommentLines,
 	}, nil
@@ -589,9 +591,10 @@ func convertToParserFont(f *Font) *parser.Font {
 		Baseline:  f.Baseline,
 		MaxLength: f.MaxLen,
 		OldLayout: f.OldLayout,
-		// Note: We don't set FullLayout here as f.Layout is the normalized
-		// horizontal layout bitmask, not the original FIGfont header value.
-		// The renderer currently only consumes horizontal layout settings.
+		// The header value, not f.Layout: that drops the smushing rules of a font
+		// that does not smush by default, and WithLayout(FitSmushing) needs them.
+		FullLayout:    f.fullLayout,
+		FullLayoutSet: f.fullLayoutSet,
 		// TODO: Thread vertical bits into renderer API when vertical rendering is implemented.
 		PrintDirection: f.PrintDirection,
 		CommentLines:   f.CommentLines,

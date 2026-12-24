@@ -123,17 +123,7 @@ func (s *Session) Close() error {
 // generateSessionID creates a unique session identifier.
 func generateSessionID() string {
 	b := make([]byte, 4)
-	_, err := rand.Read(b)
-	if err != nil {
-		// Fallback to time-based ID if crypto/rand fails
-		n := time.Now().UnixNano()
-		return hex.EncodeToString([]byte{
-			byte(n >> 24 & 0xFF),
-			byte(n >> 16 & 0xFF),
-			byte(n >> 8 & 0xFF),
-			byte(n & 0xFF),
-		})
-	}
+	rand.Read(b) // never returns an error
 	return hex.EncodeToString(b)
 }
 

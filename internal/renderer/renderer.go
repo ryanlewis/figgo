@@ -289,6 +289,7 @@ func (state *renderState) handleOversizedFirstChar(glyph []string, charIdx int) 
 			}
 			truncated := runeSlice[start:]
 			copy(state.outputLine[row], truncated)
+			slices.Reverse(state.outputLine[row][:len(truncated)])
 			state.rowLengths[row] = len(truncated)
 		} else {
 			limit := len(runeSlice)
@@ -549,7 +550,7 @@ func (state *renderState) addChar(glyph []string, glyphWidth ...int) bool {
 // addCharRowRTL processes a single row for right-to-left character addition:
 // the glyph goes in front of what the row holds. It overwrites rowRunes.
 func (state *renderState) addCharRowRTL(row int, rowRunes []rune, smushAmt int) {
-	line := state.outputLine[row]
+	line := state.outputLine[row][:state.rowLengths[row]]
 
 	// The overlap is placed by the width of the glyph's first row. A shorter
 	// row ends before some or all of it, and as in figlet the line characters
@@ -559,19 +560,18 @@ func (state *renderState) addCharRowRTL(row int, rowRunes []rune, smushAmt int) 
 		if column >= len(rowRunes) {
 			break
 		}
-		left := rowRunes[column]
-		rowRunes[column] = state.smush(left, line[k])
-		state.emitSmushDecision(row, column, left, line[k], rowRunes[column])
+		left, right := rowRunes[column], line[len(line)-1-k]
+		rowRunes[column] = state.smush(left, right)
+		state.emitSmushDecision(row, column, left, right, rowRunes[column])
 	}
 
-	rest := state.rowLengths[row] - smushAmt
-	end := len(rowRunes) + rest
+	rest := len(line) - smushAmt
+	end := rest + len(rowRunes)
 	if !state.growRow(row, end) {
 		return
 	}
-	line = state.outputLine[row]
-	copy(line[len(rowRunes):], line[smushAmt:smushAmt+rest])
-	copy(line, rowRunes)
+	slices.Reverse(rowRunes)
+	copy(state.outputLine[row][rest:], rowRunes)
 	state.rowLengths[row] = end
 	if rest > 0 {
 		state.emitRowAppend(row, len(rowRunes), rest, len(rowRunes), end)
@@ -827,6 +827,9 @@ func (state *renderState) flushLine() {
 		// goes by row 0 alone, so another row may be longer than the width:
 		// as in figlet, it is cut there.
 		actualLine := state.outputLine[i][:state.rowLengths[i]]
+		if state.right2left != 0 {
+			slices.Reverse(actualLine)
+		}
 		if state.outputWidth > 1 && len(actualLine) > state.outlineLenLimit {
 			actualLine = actualLine[:state.outlineLenLimit]
 		}

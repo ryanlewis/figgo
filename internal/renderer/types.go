@@ -53,8 +53,12 @@ type Options struct {
 // renderState holds the current rendering state.
 // Fields are ordered for optimal memory alignment (largest to smallest)
 type renderState struct {
+	// outputLine is the line being built, one slice per font row. If right2left
+	// is set each row is held reversed, so that a glyph is always appended: to
+	// put it in front would move the whole row each time.
+	outputLine [][]rune
+
 	// Slice fields (24 bytes each on 64-bit)
-	outputLine  [][]rune // Current output line being built (one per font height)
 	rowLengths  []int    // Length of each row
 	currentChar []string // Current character being processed
 	inputBuffer []rune   // Buffer holding input characters for current line

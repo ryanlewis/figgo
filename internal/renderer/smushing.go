@@ -310,7 +310,7 @@ func (state *renderState) smushAmountRTL(row int, runeBuffer []rune, _ int) ([]r
 			r.ch2 = 0 // The row is blank
 			break
 		}
-		r.ch2 = state.outputLine[row][r.lineBoundary]
+		r.ch2 = state.outputLine[row][state.rowLengths[row]-1-r.lineBoundary]
 		if r.ch2 != ' ' {
 			break
 		}

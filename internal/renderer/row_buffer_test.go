@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ryanlewis/figgo/internal/parser"
 )
@@ -63,6 +64,25 @@ func TestRowsOutgrowBuffer(t *testing.T) {
 				t.Errorf("got rows of %v bytes, want %v", rowLens(got), rowLens(tt.want))
 			}
 		})
+	}
+}
+
+// Adding a glyph must not cost more the longer the line is, in either direction.
+// If each one moved the whole row, RTL would take over 200 times as long here.
+func TestLongRTLRowTime(t *testing.T) {
+	font := &parser.Font{Height: 2, Hardblank: '$', Characters: map[rune][]string{'a': {"x", strings.Repeat("y", 2000)}}}
+	text := strings.Repeat("a", 8000)
+
+	var took [2]time.Duration
+	for dir := range took {
+		start := time.Now()
+		if _, err := Render(text, font, &Options{PrintDirection: &dir}); err != nil {
+			t.Fatal(err)
+		}
+		took[dir] = time.Since(start)
+	}
+	if took[1] > 50*took[0] {
+		t.Errorf("RTL took %v, LTR %v", took[1], took[0])
 	}
 }
 

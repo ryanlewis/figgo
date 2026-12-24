@@ -24,7 +24,7 @@ go run ./cmd/generate-goldens \
 - `-figlet`: Path to figlet binary (default: "figlet")
 - `-fontdir`: Font directory for figlet (optional)
 - `-scan-dir`: Use every `.flf` font in this directory instead of `-fonts`, with a shorter list of samples. Fonts in subdirectories, or with an extension such as `.FLF`, are skipped with a warning
-- `-samples`: Space-separated list of samples to use instead of the built-in ones. A sample cannot contain a space, and two samples cannot share a file name
+- `-samples`: Space-separated list of samples to use instead of the built-in ones. A sample cannot contain a space, and two samples cannot share a file name, ignoring case
 - `-strict`: Exit on any warning (default: false)
 
 ## Test Samples

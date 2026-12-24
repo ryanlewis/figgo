@@ -138,6 +138,33 @@ func mapLayoutString(layout string) Layout {
 	}
 }
 
+// TestGoldenNames checks that no two names in testdata differ only in case.
+// Where the file system ignores case, a checkout keeps only one of the two.
+func TestGoldenNames(t *testing.T) {
+	if _, err := os.Stat("testdata"); os.IsNotExist(err) {
+		t.Skip("testdata is not part of the published module")
+	}
+
+	seen := make(map[string]string)
+	err := filepath.WalkDir("testdata", func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == filepath.FromSlash(externalFontsDir) {
+			return fs.SkipDir // not ours
+		}
+		lower := strings.ToLower(path)
+		if other, ok := seen[lower]; ok {
+			t.Errorf("%s and %s differ only in case", other, path)
+		}
+		seen[lower] = path
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGoldenFiles(t *testing.T) {
 	// Check if golden files exist
 	goldenDir := "testdata/goldens"
@@ -152,8 +179,8 @@ func TestGoldenFiles(t *testing.T) {
 			return err
 		}
 
-		// Skip non-markdown files and index.md
-		if !d.IsDir() && strings.HasSuffix(path, ".md") && !strings.HasSuffix(path, "index.md") {
+		// Skip non-markdown files
+		if !d.IsDir() && strings.HasSuffix(path, ".md") {
 			goldenFiles = append(goldenFiles, path)
 		}
 

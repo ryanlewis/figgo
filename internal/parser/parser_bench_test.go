@@ -158,6 +158,13 @@ of new full-width/kern/smush alternatives, but default output is NOT changed.
 	}
 }
 
+// parseHeaderOnly parses the header and comment lines, and no glyphs.
+func parseHeaderOnly(content string) {
+	scanner, buf := createPooledScanner(strings.NewReader(content))
+	_, _ = parseHeaderWithScanner(scanner)
+	releaseScannerBuffer(buf)
+}
+
 // BenchmarkParseHeader benchmarks header parsing only
 func BenchmarkParseHeader(b *testing.B) {
 	headers := []struct {
@@ -185,8 +192,7 @@ func BenchmarkParseHeader(b *testing.B) {
 	for _, h := range headers {
 		b.Run(h.name, func(b *testing.B) {
 			for b.Loop() {
-				r := strings.NewReader(h.content)
-				_, _ = ParseHeader(r)
+				parseHeaderOnly(h.content)
 			}
 		})
 	}

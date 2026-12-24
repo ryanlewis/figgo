@@ -30,6 +30,10 @@ const (
 	endContent  = "end!" // Alternative test content for additional validation
 )
 
+// spaceGlyphRows completes a header-only input of height 8 or less, so that Parse
+// gets past the required space glyph and any error comes from the header.
+const spaceGlyphRows = "@\n@\n@\n@\n@\n@\n@\n@\n"
+
 // CharValidation represents a character glyph validation request for batch operations.
 // Used with ValidateMultipleChars to validate several characters at once.
 type CharValidation struct {

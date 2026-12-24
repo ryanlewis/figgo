@@ -261,19 +261,19 @@ func TestParseHeader_BaselineValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := strings.NewReader(tt.input)
-			_, err := ParseHeader(r)
+			r := strings.NewReader(tt.input + spaceGlyphRows)
+			_, err := Parse(r)
 
 			if tt.wantErr {
 				if err == nil {
-					t.Errorf("ParseHeader() error = nil, want error containing %q", tt.errContains)
+					t.Errorf("Parse() error = nil, want error containing %q", tt.errContains)
 					return
 				}
 				if !strings.Contains(err.Error(), tt.errContains) {
-					t.Errorf("ParseHeader() error = %v, want error containing %q", err, tt.errContains)
+					t.Errorf("Parse() error = %v, want error containing %q", err, tt.errContains)
 				}
 			} else if err != nil {
-				t.Errorf("ParseHeader() unexpected error = %v", err)
+				t.Errorf("Parse() unexpected error = %v", err)
 			}
 		})
 	}

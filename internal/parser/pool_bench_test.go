@@ -65,46 +65,6 @@ func BenchmarkParseParallel(b *testing.B) {
 	})
 }
 
-// BenchmarkLazyTrimComputation benchmarks the lazy trim computation
-func BenchmarkLazyTrimComputation(b *testing.B) {
-	fontData := createTestFont(100)
-	r := strings.NewReader(fontData)
-	font, err := Parse(r)
-	if err != nil {
-		b.Fatal(err)
-	}
-
-	b.Run("FirstAccess", func(b *testing.B) {
-		b.ReportAllocs()
-
-		i := 0
-		for b.Loop() {
-			// Access a character that hasn't been computed yet
-			// This simulates worst-case scenario
-			testRune := rune(33 + (i % 94))
-			_, _ = font.GetCharacterTrims(testRune)
-			i++
-		}
-	})
-
-	// Pre-compute all trims
-	for r := rune(32); r <= 126; r++ {
-		font.GetCharacterTrims(r)
-	}
-
-	b.Run("CachedAccess", func(b *testing.B) {
-		b.ReportAllocs()
-
-		i := 0
-		for b.Loop() {
-			// Access already computed trims
-			testRune := rune(33 + (i % 94))
-			_, _ = font.GetCharacterTrims(testRune)
-			i++
-		}
-	})
-}
-
 // BenchmarkMemoryUsage compares memory usage with different optimization levels
 func BenchmarkMemoryUsage(b *testing.B) {
 	sizes := []int{10, 50, 100, 200}
@@ -150,9 +110,6 @@ func estimateFontMemory(f *Font) int64 {
 		size += int64(len(glyph) * 24) // Slice overhead
 	}
 
-	// CharacterTrims map (if computed)
-	size += int64(len(f.CharacterTrims) * 16) // GlyphTrim size
-
 	// Map overhead
 	size += int64(len(f.Characters) * 40)
 
@@ -185,42 +142,11 @@ func BenchmarkScannerBufferReuse(b *testing.B) {
 		for b.Loop() {
 			r := strings.NewReader(fontData)
 			scanner := bufio.NewScanner(r)
-			scanner.Buffer(make([]byte, 0, defaultBufferSize), maxBufferSize)
+			scanner.Buffer(make([]byte, 0, scannerBufferSize), maxScannerBufferSize)
 
 			// Simulate scanning
 			for scanner.Scan() {
 				_ = scanner.Text()
-			}
-		}
-	})
-}
-
-// BenchmarkGlyphSlicePooling benchmarks the glyph slice pooling
-func BenchmarkGlyphSlicePooling(b *testing.B) {
-	b.Run("WithPooling", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
-			slice := acquireGlyphSlice(20)
-
-			// Simulate usage
-			for j := 0; j < 20; j++ {
-				_ = append(slice, "test line")
-			}
-
-			releaseGlyphSlice(slice)
-		}
-	})
-
-	b.Run("WithoutPooling", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
-			slice := make([]string, 0, 20)
-
-			// Simulate usage
-			for j := 0; j < 20; j++ {
-				_ = append(slice, "test line")
 			}
 		}
 	})
@@ -271,8 +197,7 @@ func BenchmarkRealWorldFont(b *testing.B) {
 		b.ReportAllocs()
 
 		for b.Loop() {
-			r := strings.NewReader(fontData)
-			_, _ = ParseHeader(r)
+			parseHeaderOnly(fontData)
 		}
 	})
 }

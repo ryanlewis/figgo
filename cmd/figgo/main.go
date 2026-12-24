@@ -65,7 +65,7 @@ func run() int {
 	pflag.Parse()
 
 	if showHelp {
-		printHelp()
+		printHelp(os.Stdout)
 		return 0
 	}
 
@@ -77,7 +77,7 @@ func run() int {
 	args := pflag.Args()
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Error: no text provided")
-		printHelp()
+		printHelp(os.Stderr)
 		return 1
 	}
 
@@ -156,7 +156,7 @@ func run() int {
 
 // setupDebug initializes the debug system and returns the session, a cleanup function, and any error.
 func setupDebug(debugMode bool, debugFile string, debugPretty bool) (interface{}, func(), error) {
-	if !debugMode && debugFile == "" && os.Getenv("FIGGO_DEBUG") != "1" {
+	if !debugMode && debugFile == "" && !debugPretty && os.Getenv("FIGGO_DEBUG") != "1" {
 		return nil, nil, nil
 	}
 
@@ -334,19 +334,19 @@ func resolveFontPath(fontPath string) (string, bool) {
 	return "", false
 }
 
-func printHelp() {
-	fmt.Println("figgo - FIGlet ASCII art generator")
-	fmt.Println()
-	fmt.Println("Usage:")
-	fmt.Println("  figgo [flags] <text>")
-	fmt.Println()
-	fmt.Println("Flags:")
-	pflag.PrintDefaults()
-	fmt.Println()
-	fmt.Println("Unknown rune formats:")
-	fmt.Println("  Literal: -u '*'")
-	fmt.Println("  Unicode escape: -u '\\u2588'")
-	fmt.Println("  Unicode notation: -u 'U+2588'")
-	fmt.Println("  Decimal: -u '63'")
-	fmt.Println("  Hexadecimal: -u '0x3F'")
+func printHelp(w io.Writer) {
+	fmt.Fprintf(w, `figgo - FIGlet ASCII art generator
+
+Usage:
+  figgo [flags] <text>
+
+Flags:
+%s
+Unknown rune formats:
+  Literal: -u '*'
+  Unicode escape: -u '\u2588'
+  Unicode notation: -u 'U+2588'
+  Decimal: -u '63'
+  Hexadecimal: -u '0x3F'
+`, pflag.CommandLine.FlagUsages())
 }

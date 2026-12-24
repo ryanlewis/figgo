@@ -122,6 +122,7 @@ func TestLineBudget(t *testing.T) {
 	const lowTallest = lowBudget / defaultOutlineLimit
 	padded := 1026 // leaves 1024 columns of padding beside a one-column glyph
 	wide := 1<<20 + 2
+	one := 1
 
 	tests := []struct {
 		name   string
@@ -148,6 +149,10 @@ func TestLineBudget(t *testing.T) {
 		{name: "too much RTL padding on short rows", glyph: rows(ys(1000), maxLineRunes/1024+1, "y"), count: 1, width: &padded, dir: 1},
 		// 1<<20 columns by 1<<12 rows is 0 in a 32-bit int.
 		{name: "RTL padding past 32 bits", glyph: rows("y", 1<<12, "y"), count: 1, width: &wide, dir: 1},
+
+		// At a width of 1 every glyph is a line of its own, unless its first row is empty.
+		{name: "wide glyphs at a width of 1", glyph: rows(ys(2000), 2, ys(2000)), count: 400, width: &one, budget: lowBudget, fits: true},
+		{name: "long row at a width of 1", glyph: rows("", 2, ys(2000)), count: 600, width: &one, budget: lowBudget},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

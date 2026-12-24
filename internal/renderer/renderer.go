@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -274,27 +275,24 @@ func (state *renderState) handleOversizedFirstChar(glyph []string, charIdx int) 
 	if len(glyph) != state.charHeight {
 		return false // malformed font - skip
 	}
+	limit := state.outlineLenLimit
+	if state.outputWidth == 1 {
+		limit = math.MaxInt // as in figlet, this width does not cut the glyph
+	}
 	for row := 0; row < state.charHeight; row++ {
 		runeSlice := []rune(glyph[row])
-		if !state.growRow(row, min(len(runeSlice), state.outlineLenLimit)) {
+		if !state.growRow(row, min(len(runeSlice), limit)) {
 			return false
 		}
 		if state.right2left != 0 {
-			start := len(runeSlice) - state.outlineLenLimit
-			if start < 0 {
-				start = 0
-			}
-			truncated := runeSlice[start:]
+			truncated := runeSlice[max(len(runeSlice)-limit, 0):]
 			copy(state.outputLine[row], truncated)
 			slices.Reverse(state.outputLine[row][:len(truncated)])
 			state.rowLengths[row] = len(truncated)
 		} else {
-			limit := len(runeSlice)
-			if limit > state.outlineLenLimit {
-				limit = state.outlineLenLimit
-			}
-			copy(state.outputLine[row], runeSlice[:limit])
-			state.rowLengths[row] = limit
+			truncated := runeSlice[:min(len(runeSlice), limit)]
+			copy(state.outputLine[row], truncated)
+			state.rowLengths[row] = len(truncated)
 		}
 	}
 	state.outlineLen = state.rowLengths[0]

@@ -341,9 +341,12 @@ func (state *renderState) writeOutput(w io.Writer, text string, startTime time.T
 		if state.outputBuffer[len(state.outputBuffer)-1] == '\n' {
 			state.outputBuffer = state.outputBuffer[:len(state.outputBuffer)-1]
 		}
-		_, err := w.Write(state.outputBuffer)
+		n, err := w.Write(state.outputBuffer)
+		if err == nil && n < len(state.outputBuffer) {
+			err = io.ErrShortWrite
+		}
 		if state.debug != nil {
-			state.emitRenderEnd(text, startTime, bytes.Count(state.outputBuffer, []byte{'\n'})+1, len(state.outputBuffer))
+			state.emitRenderEnd(text, startTime, bytes.Count(state.outputBuffer, []byte{'\n'})+1, n)
 		}
 		return err
 	}

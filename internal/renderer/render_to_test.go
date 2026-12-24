@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ryanlewis/figgo/internal/debug"
 	"github.com/ryanlewis/figgo/internal/parser"
 )
 
@@ -207,6 +208,57 @@ func TestRenderToWriteError(t *testing.T) {
 	}
 	if err.Error() != "write failed" {
 		t.Errorf("RenderTo() error = %v, want 'write failed'", err)
+	}
+}
+
+// limitWriter takes at most limit bytes and returns err.
+type limitWriter struct {
+	limit int
+	err   error
+}
+
+func (w limitWriter) Write(p []byte) (int, error) {
+	return min(len(p), w.limit), w.err
+}
+
+// An incomplete write is an error, as in io.Copy, and the End event tells how
+// much the writer took.
+func TestRenderToIncompleteWrite(t *testing.T) {
+	debug.SetEnabled(true)
+	t.Cleanup(func() { debug.SetEnabled(false) })
+
+	font := &parser.Font{Height: 2, Characters: map[rune][]string{'A': {"AAAA", "AAAA"}}}
+	const size = len("AAAA\nAAAA")
+	errWrite := errors.New("write failed")
+
+	tests := []struct {
+		name        string
+		writer      limitWriter
+		wantErr     error
+		wantWritten int
+	}{
+		{"complete", limitWriter{size, nil}, nil, size},
+		{"one byte short", limitWriter{size - 1, nil}, io.ErrShortWrite, size - 1},
+		{"nothing taken", limitWriter{0, nil}, io.ErrShortWrite, 0},
+		{"error after some bytes", limitWriter{5, errWrite}, errWrite, 5},
+		{"error after all bytes", limitWriter{size, errWrite}, errWrite, size},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := RenderTo(tt.writer, "A", font, nil); !errors.Is(err, tt.wantErr) {
+				t.Errorf("without tracing: got error %v, want %v", err, tt.wantErr)
+			}
+
+			sink := &eventSink{}
+			err := RenderTo(tt.writer, "A", font, &Options{Debug: debug.NewSession(sink)})
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("got error %v, want %v", err, tt.wantErr)
+			}
+			end, ok := sink.events[len(sink.events)-1].Data.(debug.RenderEndData)
+			if !ok || end.BytesWritten != tt.wantWritten || end.TotalLines != 2 {
+				t.Errorf("last event %+v, want an End event with 2 lines and %d bytes", end, tt.wantWritten)
+			}
+		})
 	}
 }
 

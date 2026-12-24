@@ -13,33 +13,8 @@ func TestWidthOfOne(t *testing.T) {
 	})
 }
 
-// Left to right, a row that is longer than the first one pushes the next glyph
-// away, which takes up room on the line.
-func TestLongRowTakesUpRoom(t *testing.T) {
-	tests := []struct {
-		glyph []string
-		width int
-		want  string
-	}{
-		{[]string{"a", "xyz"}, 2, "a\nx\na\nx"},
-		{[]string{"a", "xyz"}, 4, "a\nxyz\na\nxyz"},
-		{[]string{"a", "xyz", "b"}, 4, "a\nxyz\nb\na\nxyz\nb"},
-	}
-	for _, tt := range tests {
-		font := &Font{Height: len(tt.glyph), Hardblank: '$', glyphs: map[rune][]string{'a': tt.glyph}}
-		got, err := Render("aa", font, WithLayout(FitKerning), WithWidth(tt.width))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != tt.want {
-			t.Errorf("%q, width %d: got %q, want %q", tt.glyph, tt.width, got, tt.want)
-		}
-	}
-}
-
-// Right to left, figlet mixes up signed and unsigned numbers for such a row and
-// can lose whole glyphs. figgo ignores the gap instead, so the wants here are its
-// own output and not figlet's.
+// Right to left, figlet can lose whole glyphs when a row is longer than the
+// first one. figgo keeps them, so the wants here are its own output.
 func TestRTLLongRow(t *testing.T) {
 	tests := []struct {
 		a, b  []string

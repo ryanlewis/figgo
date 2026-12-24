@@ -580,7 +580,11 @@ func TestCLIFontNotFound(t *testing.T) {
 
 	// A path, or a name ending in .flf, means that file and no other.
 	for _, path := range []string{"./standard", "sub/standard", "fonts/standard", "standard.flf"} {
-		wantFailure(t, runCLI(t, t.TempDir(), nil, "-f", path, "ab"), 1, path)
+		got := runCLI(t, t.TempDir(), nil, "-f", path, "ab")
+		wantFailure(t, got, 1, path)
+		if strings.Contains(got.stderr, "bundled") {
+			t.Errorf("-f %s was looked up as a name:\n%s", path, got.stderr)
+		}
 	}
 }
 

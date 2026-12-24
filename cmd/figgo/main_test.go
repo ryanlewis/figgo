@@ -66,6 +66,16 @@ func TestParseUnknownRune(t *testing.T) {
 		{"surrogate end", "U+DFFF", 0, true},   // UTF-16 surrogate
 		{"surrogate mid", "0xDC00", 0, true},   // UTF-16 surrogate
 
+		// Signs are not part of any format
+		{"plus literal", "+", '+', false},
+		{"minus literal", "-", '-', false},
+		{"signed decimal", "+63", 0, true},
+		{"signed zero", "-0", 0, true},
+		{"signed hex", "0x+3f", 0, true},
+		{"signed unicode notation", "U++3F", 0, true},
+		{"signed unicode escape", "\\u+03F", 0, true},
+		{"signed unicode U escape", "\\U+000003F", 0, true},
+
 		// Exact length validation
 		{"unicode escape too short", "\\u258", 0, true},
 		{"unicode escape too long", "\\u25888", 0, true},
@@ -450,6 +460,7 @@ func TestCLIUnknownRuneErrors(t *testing.T) {
 
 	dir := boxedDir(t)
 	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "-u", "zz", "ab"), 1, "invalid rune format: zz")
+	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "-u", "+63", "ab"), 1, "invalid rune format: +63")
 	// The replacement is not in the font either.
 	wantFailure(t, runCLI(t, dir, nil, "-f", "boxed", "-u", "☻", "a☺b"), 1, "unsupported rune")
 }

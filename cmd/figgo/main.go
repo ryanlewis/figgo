@@ -245,14 +245,14 @@ func validateRune(r rune) (rune, bool) {
 func parseEscapedUnicode(s string) (rune, bool) {
 	// \uXXXX format - must be exactly 6 characters
 	if strings.HasPrefix(s, "\\u") && len(s) == 6 {
-		code, err := strconv.ParseInt(s[2:], 16, 32)
+		code, err := strconv.ParseUint(s[2:], 16, 31)
 		if err == nil {
 			return validateRune(rune(code))
 		}
 	}
 	// \UXXXXXXXX format - must be exactly 10 characters
 	if strings.HasPrefix(s, "\\U") && len(s) == 10 {
-		code, err := strconv.ParseInt(s[2:], 16, 32)
+		code, err := strconv.ParseUint(s[2:], 16, 31)
 		if err == nil {
 			return validateRune(rune(code))
 		}
@@ -262,7 +262,7 @@ func parseEscapedUnicode(s string) (rune, bool) {
 
 func parseUnicodeNotation(s string) (rune, bool) {
 	if strings.HasPrefix(s, "U+") || strings.HasPrefix(s, "u+") {
-		code, err := strconv.ParseInt(s[2:], 16, 32)
+		code, err := strconv.ParseUint(s[2:], 16, 31)
 		if err == nil {
 			return validateRune(rune(code))
 		}
@@ -272,7 +272,7 @@ func parseUnicodeNotation(s string) (rune, bool) {
 
 func parseHexadecimal(s string) (rune, bool) {
 	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
-		code, err := strconv.ParseInt(s[2:], 16, 32)
+		code, err := strconv.ParseUint(s[2:], 16, 31)
 		if err == nil {
 			return validateRune(rune(code))
 		}
@@ -281,7 +281,7 @@ func parseHexadecimal(s string) (rune, bool) {
 }
 
 func parseDecimal(s string) (rune, bool) {
-	code, err := strconv.ParseInt(s, 10, 32)
+	code, err := strconv.ParseUint(s, 10, 31)
 	if err == nil {
 		return validateRune(rune(code))
 	}

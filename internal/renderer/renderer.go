@@ -823,10 +823,7 @@ func (state *renderState) flushLine() {
 			}
 		}
 
-		// Add right-justification padding
-		for p := len(actualLine); p < paddedWidth; p++ {
-			state.outputBuffer = append(state.outputBuffer, ' ')
-		}
+		state.appendPadding(paddedWidth-len(actualLine), lastNonSpace < 0)
 
 		// Write runes to buffer, replacing hardblanks
 		buf = buf[:0] // Reset buffer
@@ -867,6 +864,17 @@ func (state *renderState) flushLine() {
 
 	// Reset the line state for next line
 	state.resetLine()
+}
+
+// appendPadding right-justifies a row with n spaces. On a blank row they are
+// trailing whitespace, so trimming leaves them out.
+func (state *renderState) appendPadding(n int, blank bool) {
+	if blank && state.trimWhitespace {
+		return
+	}
+	for ; n > 0; n-- {
+		state.outputBuffer = append(state.outputBuffer, ' ')
+	}
 }
 
 // clearOutputLine clears just the output line buffer without resetting other state.

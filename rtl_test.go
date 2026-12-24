@@ -94,3 +94,25 @@ func TestRTLOversizedCharacter(t *testing.T) {
 		}
 	}
 }
+
+// figlet cannot trim, so this goes by what WithTrimWhitespace promises.
+func TestRTLTrimsBlankRows(t *testing.T) {
+	font, err := ParseFontBytes(writeFont("flf2a$ 3 1 10 0 0 0 0", 3, map[rune][]string{
+		'a': {"   ", " a ", ""},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for trim, want := range map[bool]string{
+		false: "       \n  a  a \n       ",
+		true:  "\n  a  a\n",
+	} {
+		got, err := Render("aa", font, WithPrintDirection(1), WithWidth(8), WithTrimWhitespace(trim))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("trim %v: got %q, want %q", trim, got, want)
+		}
+	}
+}

@@ -32,15 +32,6 @@ var scannerPool = sync.Pool{
 	},
 }
 
-// glyphSlicePool manages string slices for glyphs
-var glyphSlicePool = sync.Pool{
-	New: func() interface{} {
-		// Most fonts have height < 20
-		s := make([]string, 0, 20)
-		return &s
-	},
-}
-
 // warningsPool for warning messages
 var warningsPool = sync.Pool{
 	New: func() interface{} {
@@ -92,51 +83,6 @@ func createPooledScanner(r io.Reader) (*bufio.Scanner, []byte) {
 	scanner.Buffer(buf, maxScannerBufferSize)
 
 	return scanner, buf
-}
-
-// acquireGlyphSlice gets a string slice for glyph data from the pool.
-//
-// Capacity Management:
-// - If pooled slice has sufficient capacity, reuse it (reset length to 0)
-// - If insufficient capacity, allocate new slice with requested capacity
-// - Most fonts have height < 20, so the pool maintains reasonably-sized slices
-//
-// This reduces allocations during glyph parsing, where each character
-// needs a string slice to hold its multi-line representation.
-func acquireGlyphSlice(capacity int) []string {
-	slicePtrInterface := glyphSlicePool.Get()
-	slicePtr, ok := slicePtrInterface.(*[]string)
-	if !ok {
-		// Fallback: allocate new slice
-		slice := make([]string, 0, capacity)
-		return slice
-	}
-	slice := *slicePtr
-
-	// Ensure capacity
-	if cap(slice) < capacity {
-		slice = make([]string, 0, capacity)
-	} else {
-		slice = slice[:0]
-	}
-
-	return slice
-}
-
-// releaseGlyphSlice returns a glyph slice to the pool
-func releaseGlyphSlice(slice []string) {
-	if slice == nil || cap(slice) < 10 {
-		return // Don't pool small slices
-	}
-
-	// Clear references to help GC
-	for i := range slice {
-		slice[i] = ""
-	}
-
-	// Reset and return to pool
-	slice = slice[:0]
-	glyphSlicePool.Put(&slice)
 }
 
 // acquireWarnings gets a warnings slice from the pool

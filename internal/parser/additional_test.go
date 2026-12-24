@@ -146,19 +146,19 @@ func TestParseHeader_HardblankValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Helper()
-			r := strings.NewReader(tt.input)
-			_, err := ParseHeader(r)
+			r := strings.NewReader(tt.input + spaceGlyphRows)
+			_, err := Parse(r)
 
 			if tt.wantErr {
 				if err == nil {
-					t.Errorf("ParseHeader() error = nil, want error containing %q", tt.errContains)
+					t.Errorf("Parse() error = nil, want error containing %q", tt.errContains)
 					return
 				}
 				if !strings.Contains(err.Error(), tt.errContains) {
-					t.Errorf("ParseHeader() error = %v, want error containing %q", err, tt.errContains)
+					t.Errorf("Parse() error = %v, want error containing %q", err, tt.errContains)
 				}
 			} else if err != nil {
-				t.Errorf("ParseHeader() unexpected error = %v", err)
+				t.Errorf("Parse() unexpected error = %v", err)
 			}
 		})
 	}
@@ -207,19 +207,19 @@ func TestParseHeader_PrintDirectionValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Helper()
-			r := strings.NewReader(tt.input)
-			font, err := ParseHeader(r)
+			r := strings.NewReader(tt.input + spaceGlyphRows)
+			font, err := Parse(r)
 
 			if tt.expectError {
 				if err == nil {
-					t.Fatalf("ParseHeader() expected error for invalid print direction, got nil")
+					t.Fatalf("Parse() expected error for invalid print direction, got nil")
 				}
 				if !strings.Contains(err.Error(), "invalid print direction") {
-					t.Errorf("ParseHeader() error = %v, want error containing 'invalid print direction'", err)
+					t.Errorf("Parse() error = %v, want error containing 'invalid print direction'", err)
 				}
 			} else {
 				if err != nil {
-					t.Fatalf("ParseHeader() unexpected error = %v", err)
+					t.Fatalf("Parse() unexpected error = %v", err)
 				}
 				if font.PrintDirection != tt.expected {
 					t.Errorf("PrintDirection = %d, want %d", font.PrintDirection, tt.expected)
@@ -335,19 +335,19 @@ func TestParseHeader_AllValidations(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Helper()
-			r := strings.NewReader(tt.input)
-			_, err := ParseHeader(r)
+			r := strings.NewReader(tt.input + spaceGlyphRows)
+			_, err := Parse(r)
 
 			if tt.wantErr {
 				if err == nil {
-					t.Errorf("ParseHeader() error = nil, want error containing %q", tt.errContains)
+					t.Errorf("Parse() error = nil, want error containing %q", tt.errContains)
 					return
 				}
 				if !strings.Contains(err.Error(), tt.errContains) {
-					t.Errorf("ParseHeader() error = %v, want error containing %q", err, tt.errContains)
+					t.Errorf("Parse() error = %v, want error containing %q", err, tt.errContains)
 				}
 			} else if err != nil {
-				t.Errorf("ParseHeader() unexpected error = %v", err)
+				t.Errorf("Parse() unexpected error = %v", err)
 			}
 		})
 	}

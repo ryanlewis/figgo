@@ -9,7 +9,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 )
 
@@ -23,102 +22,9 @@ const (
 	// lastPrintableASCII is the last printable ASCII character (~)
 	lastPrintableASCII = 126
 
-	// Buffer size constants
-	defaultBufferSize = 64 * 1024
-	maxBufferSize     = 4 * 1024 * 1024
-
 	// ASCII threshold for fast-path optimization
 	asciiThreshold = 0x80
 )
-
-// GlyphTrim contains precomputed trim information for a glyph row
-type GlyphTrim struct {
-	LeftmostVisible  int // Index of leftmost non-space character (-1 if all spaces)
-	RightmostVisible int // Index of rightmost non-space character (-1 if all spaces)
-}
-
-// computeGlyphTrims precomputes the trim information for a glyph
-// Note: Only ASCII space ' ' is considered blank. Hardblanks are treated as visible.
-func computeGlyphTrims(glyph []string) []GlyphTrim {
-	trims := make([]GlyphTrim, len(glyph))
-	for i, row := range glyph {
-		leftmost := -1
-		rightmost := -1
-
-		// Find leftmost visible
-		for j := 0; j < len(row); j++ {
-			if row[j] != ' ' {
-				leftmost = j
-				break
-			}
-		}
-
-		// Find rightmost visible
-		for j := len(row) - 1; j >= 0; j-- {
-			if row[j] != ' ' {
-				rightmost = j
-				break
-			}
-		}
-
-		trims[i] = GlyphTrim{
-			LeftmostVisible:  leftmost,
-			RightmostVisible: rightmost,
-		}
-	}
-	return trims
-}
-
-// GetCharacterTrims returns the precomputed trim data for a character,
-// computing it lazily if necessary. This is thread-safe.
-//
-// Lazy Trim Computation Pattern:
-// Trim data (leftmost/rightmost visible positions) is expensive to compute for
-// all glyphs upfront. Instead, we compute it on first access per glyph:
-//
-//  1. Fast path: Check with read lock if already computed
-//  2. Slow path: Acquire write lock, double-check (another thread may have
-//     computed it), then compute and cache
-//
-// This pattern optimizes for:
-// - Fast font loading (no upfront computation)
-// - Efficient rendering (computed once, reused many times)
-// - Thread safety (proper locking without contention on cached data)
-//
-// The double-check pattern prevents redundant computation in concurrent scenarios
-// where multiple goroutines request the same glyph simultaneously.
-func (f *Font) GetCharacterTrims(r rune) ([]GlyphTrim, bool) {
-	// Fast path: check if already computed (with read lock)
-	f.trimsMu.RLock()
-	if f.trimsComputed[r] {
-		trims := f.CharacterTrims[r]
-		f.trimsMu.RUnlock()
-		return trims, true
-	}
-	f.trimsMu.RUnlock()
-
-	// Slow path: compute the trims (with write lock)
-	f.trimsMu.Lock()
-	defer f.trimsMu.Unlock()
-
-	// Double-check in case another goroutine computed it
-	if f.trimsComputed[r] {
-		return f.CharacterTrims[r], true
-	}
-
-	// Check if the character exists
-	glyph, exists := f.Characters[r]
-	if !exists {
-		return nil, false
-	}
-
-	// Compute and cache the trims
-	trims := computeGlyphTrims(glyph)
-	f.CharacterTrims[r] = trims
-	f.trimsComputed[r] = true
-
-	return trims, true
-}
 
 // Font represents a parsed FIGfont with all its metadata and character glyphs.
 type Font struct {
@@ -130,14 +36,6 @@ type Font struct {
 	// The renderer must use this instead of len(glyph[0]) since glyph rows
 	// are padded to uniform width during parsing.
 	CharacterWidths map[rune]int
-
-	// CharacterTrims maps ASCII characters to their precomputed trim data per row
-	// This is computed lazily on first access for better parse performance
-	CharacterTrims map[rune][]GlyphTrim
-
-	// trimsComputed tracks which glyphs have had their trims computed
-	trimsComputed map[rune]bool
-	trimsMu       sync.RWMutex // Protects trimsComputed and CharacterTrims for lazy computation
 
 	// Comments contains the font comments
 	Comments []string
@@ -214,25 +112,6 @@ func Parse(r io.Reader) (*Font, error) {
 	return font, nil
 }
 
-// ParseHeader parses the FIGfont header and comment lines.
-// It reads the signature line, validates all required fields, and reads
-// the specified number of comment lines.
-func ParseHeader(r io.Reader) (*Font, error) {
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return nil, fmt.Errorf("error reading font data: %w", err)
-	}
-	var reader io.Reader
-	if !isValidUTF8Font(data) {
-		reader = strings.NewReader(transcodeCP437(data))
-	} else {
-		reader = bytes.NewReader(data)
-	}
-	scanner, buf := createPooledScanner(reader)
-	defer releaseScannerBuffer(buf)
-	return parseHeaderWithScanner(scanner)
-}
-
 // parseHeaderWithScanner parses the header using an existing scanner
 func parseHeaderWithScanner(scanner *bufio.Scanner) (*Font, error) {
 	// Read and validate header line
@@ -287,8 +166,6 @@ func parseHeaderWithScanner(scanner *bufio.Scanner) (*Font, error) {
 	// Initialize Characters map with capacity for ASCII (95) + German (7) + some extras
 	font.Characters = make(map[rune][]string, 128)
 	font.CharacterWidths = make(map[rune]int, 128)
-	font.CharacterTrims = make(map[rune][]GlyphTrim, 128)
-	font.trimsComputed = make(map[rune]bool, 128)
 
 	return font, nil
 }
@@ -618,10 +495,10 @@ func stripTrailingRun(line string) (body string, endmark rune, runLen int) {
 // combining marks count as separate runes. FIGfonts are primarily ASCII art,
 // so this limitation rarely affects real usage.
 //
-// Memory optimization: Uses pooled slices for glyphs and warnings to reduce
-// allocations in high-throughput scenarios.
+// Memory optimization: Uses pooled slices for warnings to reduce allocations
+// in high-throughput scenarios.
 func parseGlyph(scanner *bufio.Scanner, height, maxLength int) (glyph, warnings []string, row0Width int, err error) {
-	glyph = acquireGlyphSlice(min(height, maxLinesHint))
+	glyph = make([]string, 0, min(height, maxLinesHint))
 	warnings = acquireWarnings()
 	maxWidth := 0 // track widest row for padding
 

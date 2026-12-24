@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -53,7 +54,8 @@ func transcodeCP437Bytes(data []byte) []byte {
 }
 
 // GoldenMetadata represents the YAML front matter in golden files
-// This should match the struct in golden_test.go
+// The struct in golden_test.go reads it, and also knows the font_info and
+// layout_info of older files.
 type GoldenMetadata struct {
 	Font           string `yaml:"font"`
 	FontDir        string `yaml:"font_dir,omitempty"` // Directory containing the font (omitted for default "fonts")
@@ -61,8 +63,6 @@ type GoldenMetadata struct {
 	Sample         string `yaml:"sample"`
 	Width          int    `yaml:"width"` // Explicit width for deterministic wrapping
 	FigletVersion  string `yaml:"figlet_version"`
-	FontInfo       string `yaml:"font_info"`
-	LayoutInfo     string `yaml:"layout_info"`
 	PrintDirection int    `yaml:"print_direction"`
 	Generated      string `yaml:"generated"`
 	Generator      string `yaml:"generator"`
@@ -76,8 +76,8 @@ var (
 	layouts = flag.String("layouts", "default full kern smush", "Space-separated list of layouts")
 	figlet  = flag.String("figlet", "figlet", "Path to figlet binary")
 	fontDir = flag.String("fontdir", "", "Font directory for figlet (-d flag)")
-	scanDir = flag.String("scan-dir", "", "Scan directory for all .flf fonts (overrides -fonts)")
-	samples = flag.String("samples", "", "Space-separated samples (overrides defaults; use _ for space)")
+	scanDir = flag.String("scan-dir", "", "Scan directory, without its subdirectories, for all .flf fonts (overrides -fonts)")
+	samples = flag.String("samples", "", "Space-separated samples (overrides defaults); a sample cannot contain a space")
 	strict  = flag.Bool("strict", false, "Exit on any warning")
 )
 
@@ -138,9 +138,15 @@ func main() {
 	if *samples != "" {
 		sampleList = strings.Fields(*samples)
 	}
+	if err := checkSlugs(sampleList); err != nil {
+		log.Fatal(err)
+	}
 
 	// Parse layout list
 	layoutList := strings.Fields(*layouts)
+	if err := checkLayouts(layoutList); err != nil {
+		log.Fatal(err)
+	}
 
 	// Track stats
 	generated := 0
@@ -176,7 +182,33 @@ func main() {
 	log.Printf("Golden file generation complete: %d generated, %d skipped", generated, skipped)
 }
 
-// discoverFonts walks a directory and returns sorted font names (without .flf extension)
+// checkLayouts fails if a layout is unknown.
+func checkLayouts(layouts []string) error {
+	for _, layout := range layouts {
+		if getLayoutName(layout) == "" {
+			return fmt.Errorf("unknown layout %q: use default, full, kern or smush", layout)
+		}
+	}
+	return nil
+}
+
+// checkSlugs fails if two samples would be written to the same file.
+func checkSlugs(samples []string) error {
+	seen := make(map[string]string)
+	for _, sample := range samples {
+		slug := slugify(sample)
+		if other, ok := seen[slug]; ok && other != sample {
+			return fmt.Errorf("samples %q and %q would both be written to %s.md", other, sample, slug)
+		}
+		seen[slug] = sample
+	}
+	return nil
+}
+
+// discoverFonts walks a directory and returns sorted font names (without .flf
+// extension). It skips fonts that figlet cannot open by name from there: those
+// in a subdirectory, and those with an extension such as .FLF. With -strict,
+// such a font is an error.
 func discoverFonts(dir string) ([]string, error) {
 	var fonts []string
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -186,7 +218,15 @@ func discoverFonts(dir string) ([]string, error) {
 		if d.IsDir() || !strings.HasSuffix(strings.ToLower(path), ".flf") {
 			return nil
 		}
-		name := strings.TrimSuffix(filepath.Base(path), ".flf")
+		name, ok := strings.CutSuffix(d.Name(), ".flf")
+		if !ok || filepath.Dir(path) != filepath.Clean(dir) {
+			err := fmt.Errorf("cannot use font %s: figlet opens only NAME.flf, directly in %s", path, dir)
+			if *strict {
+				return err
+			}
+			log.Printf("Warning: skipped: %v", err)
+			return nil
+		}
 		fonts = append(fonts, name)
 		return nil
 	})
@@ -203,7 +243,7 @@ func generateGoldenFile(font, layout, layoutName, sample, figletVersion, metadat
 	outFile := filepath.Join(*outDir, font, layoutName, slug+".md")
 
 	// Get layout arguments
-	layoutArgs := getLayoutArgs(layout)
+	layoutArgs := getLayoutArgs(layout, font)
 
 	// Use explicit width for deterministic output
 	width := 80
@@ -221,10 +261,6 @@ func generateGoldenFile(font, layout, layoutName, sample, figletVersion, metadat
 
 	log.Printf("Generating %s/%s/%s.md", font, layoutName, slug)
 
-	// Get font info
-	fontInfo := getFigletInfo(*figlet, font, "-I", "0")
-	layoutInfo := getFigletInfo(*figlet, font, "-I", "1")
-
 	// Calculate checksum
 	checksum := calculateChecksum(art)
 
@@ -236,8 +272,6 @@ func generateGoldenFile(font, layout, layoutName, sample, figletVersion, metadat
 		Sample:         sample, // YAML marshaling will handle escaping
 		Width:          width,  // Explicit width for deterministic wrapping
 		FigletVersion:  figletVersion,
-		FontInfo:       fontInfo,
-		LayoutInfo:     layoutInfo,
 		PrintDirection: 0,
 		Generated:      time.Now().UTC().Format("2006-01-02"),
 		Generator:      "generate-goldens",
@@ -268,47 +302,24 @@ func generateGoldenFile(font, layout, layoutName, sample, figletVersion, metadat
 	return nil
 }
 
+// figletVersionLine finds the version in the text that figlet -v prints. The
+// line reads "Internet: <info@figlet.org> Version: 2.2.5, date: 31 May 2012".
+var figletVersionLine = regexp.MustCompile(`Version: ([\d.]+)`)
+
 func getFigletVersion(figletPath string) string {
 	cmd := exec.CommandContext(context.Background(), figletPath, "-v")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "unknown"
 	}
-	// Extract version from output
-	lines := strings.Split(string(output), "\n")
-	for _, line := range lines {
-		if strings.Contains(line, "FIGlet") || strings.Contains(line, "flf2") {
-			parts := strings.Fields(line)
-			if len(parts) >= 2 {
-				return parts[0] + " " + parts[1]
-			}
-			return strings.TrimSpace(line)
-		}
+	version := figletVersionLine.FindSubmatch(output)
+	if version == nil {
+		return "unknown"
 	}
-	return "unknown"
+	return "FIGlet " + string(version[1])
 }
 
-func getFigletInfo(figletPath, font string, args ...string) string {
-	cmdArgs := []string{}
-	if *fontDir != "" {
-		cmdArgs = append(cmdArgs, "-d", *fontDir)
-	}
-	cmdArgs = append(cmdArgs, "-f", font)
-	cmdArgs = append(cmdArgs, args...)
-
-	cmd := exec.CommandContext(context.Background(), figletPath, cmdArgs...)
-	output, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	lines := strings.Split(string(output), "\n")
-	if len(lines) > 0 {
-		return strings.TrimSpace(lines[0])
-	}
-	return ""
-}
-
-func getLayoutArgs(layout string) string {
+func getLayoutArgs(layout, font string) string {
 	switch layout {
 	case "default":
 		return ""
@@ -317,9 +328,9 @@ func getLayoutArgs(layout string) string {
 	case "kern":
 		return "-k"
 	case "smush":
-		// Check if figlet supports -s
+		// Check if figlet supports -s, with the font to draw: any other may be missing
 		//nolint:gosec // figlet path is from trusted flag, not user input
-		cmd := exec.CommandContext(context.Background(), *figlet, "-s", "-f", "standard")
+		cmd := exec.CommandContext(context.Background(), *figlet, append(fontArgs(font), "-s")...)
 		cmd.Stdin = strings.NewReader("test")
 		if err := cmd.Run(); err == nil {
 			return "-s"
@@ -331,6 +342,7 @@ func getLayoutArgs(layout string) string {
 	}
 }
 
+// getLayoutName returns the directory name of a layout, or "" if it is unknown.
 func getLayoutName(layout string) string {
 	switch layout {
 	case "full":
@@ -339,17 +351,23 @@ func getLayoutName(layout string) string {
 		return "kerning"
 	case "smush":
 		return "smushing"
-	default:
+	case "default":
 		return layout
+	default:
+		return ""
 	}
 }
 
-func generateArt(figletPath, font, sample, layoutArgs string) (string, error) {
-	cmdArgs := []string{}
+// fontArgs returns the arguments that make figlet use a font.
+func fontArgs(font string) []string {
 	if *fontDir != "" {
-		cmdArgs = append(cmdArgs, "-d", *fontDir)
+		return []string{"-d", *fontDir, "-f", font}
 	}
-	cmdArgs = append(cmdArgs, "-f", font)
+	return []string{"-f", font}
+}
+
+func generateArt(figletPath, font, sample, layoutArgs string) (string, error) {
+	cmdArgs := fontArgs(font)
 	if layoutArgs != "" {
 		cmdArgs = append(cmdArgs, strings.Fields(layoutArgs)...)
 	}

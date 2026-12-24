@@ -23,15 +23,16 @@ go run ./cmd/generate-goldens \
 - `-out`: Output directory for golden files (default: "testdata/goldens")
 - `-figlet`: Path to figlet binary (default: "figlet")
 - `-fontdir`: Font directory for figlet (optional)
+- `-scan-dir`: Use every `.flf` font in this directory instead of `-fonts`, with a shorter list of samples. Fonts in subdirectories, or with an extension such as `.FLF`, are skipped with a warning
+- `-samples`: Space-separated list of samples to use instead of the built-in ones. A sample cannot contain a space, and two samples cannot share a file name
 - `-strict`: Exit on any warning (default: false)
-- `-index`: Path to index file, empty to skip (optional)
 
 ## Test Samples
 
 The generator uses the following test samples by default:
 - Basic text: "Hello, World!", "FIGgo 1.0"
 - Special characters: `|/\[]{}()<>`, `!@#$%^&*()_+-=[]{}:;'",.<>?/\|`
-- Edge cases: single space, three spaces, empty string
+- Edge cases: single space, three spaces, a single letter
 - Full alphabets: uppercase, lowercase, digits
 - Long text: "The quick brown fox jumps over the lazy dog"
 
@@ -46,14 +47,13 @@ Example:
 ---
 font: standard
 layout: default
-sample: "Hello, World!"
-figlet_version: FIGlet Copyright
-font_info: "FIGlet Copyright (C) 1991-2012..."
-layout_info: "20205"
+sample: Hello, World!
+width: 80
+figlet_version: FIGlet 2.2.5
 print_direction: 0
 generated: "2025-08-14"
 generator: generate-goldens
-figlet_args: ""
+figlet_args: -w 80
 checksum_sha256: "..."
 ---
 

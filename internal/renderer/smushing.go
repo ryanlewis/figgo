@@ -144,7 +144,7 @@ func smushHierarchy(lch, rch rune, smushMode int) rune {
 		return 0
 	}
 
-	// Return the character from the STRONGER (lower level) class
+	// Return the character from the later (higher level) class
 	if lLevel < rLevel {
 		return rch
 	}

@@ -49,7 +49,7 @@ func FormatSmushRules(smushMode int) []string {
 
 // ClassifySmushRule returns the name of the rule that produced the given result.
 // This analyzes the input characters and result to determine which rule was applied.
-func ClassifySmushRule(lch, rch, result rune, smushMode int) string {
+func ClassifySmushRule(lch, rch, result, hardblank rune, smushMode int) string {
 	// Handle spaces first (always combine)
 	if lch == ' ' || rch == ' ' {
 		return "space"
@@ -67,9 +67,10 @@ func ClassifySmushRule(lch, rch, result rune, smushMode int) string {
 
 	// Check controlled rules in order of precedence
 
-	// Rule 6: Hardblank smushing
-	// Note: We can't detect hardblank here without knowing the hardblank character
-	// The renderer would need to pass it for accurate classification
+	// Rule 6: Hardblank smushing. Without it, hardblanks do not smush.
+	if smushMode&smHardblank != 0 && lch == hardblank && rch == hardblank {
+		return "hardblank"
+	}
 
 	// Rule 1: Equal character smushing
 	if smushMode&smEqual != 0 && lch == rch {
@@ -77,13 +78,8 @@ func ClassifySmushRule(lch, rch, result rune, smushMode int) string {
 	}
 
 	// Rule 2: Underscore smushing
-	if smushMode&smLowline != 0 {
-		if lch == '_' && isUnderscoreBorder(rch) {
-			return "underscore"
-		}
-		if rch == '_' && isUnderscoreBorder(lch) {
-			return "underscore"
-		}
+	if smushMode&smLowline != 0 && isUnderscoreSmush(lch, rch) {
+		return "underscore"
 	}
 
 	// Rule 3: Hierarchy smushing
@@ -109,6 +105,11 @@ func ClassifySmushRule(lch, rch, result rune, smushMode int) string {
 
 	// Unknown or no match
 	return "unknown"
+}
+
+// isUnderscoreSmush checks if one character is an underscore and the other a border character.
+func isUnderscoreSmush(lch, rch rune) bool {
+	return lch == '_' && isUnderscoreBorder(rch) || rch == '_' && isUnderscoreBorder(lch)
 }
 
 // isUnderscoreBorder checks if a character is a border character for underscore smushing.
